@@ -1,0 +1,680 @@
+import * as THREE from 'three';
+import { LENGTH, SECTIONS, CHECKPOINTS, HAZARDS, centerX, baseY, groundY } from './course.js';
+import { STEP, createRider, stepRider } from './sim.js';
+import { createWorld, createAvalanche, toWorld } from './world.js';
+import { createRiderModel, PALETTES } from './rider.js';
+import { createParticles, createSnow, createSpeedLines, createGlow } from './fx.js';
+import { createAudio } from './audio.js';
+import { createInput } from './input.js';
+import { createBot, ROSTER } from './bot.js';
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
+const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
+
+// ---------------------------------------------------------------- saved data
+const KEY = 'shatterline.v1';
+const save = { best: null, seen: false, hinted: false, music: 0.6, sfx: 0.8, shake: true, glow: true, split: 'side' };
+try { Object.assign(save, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* storage unavailable */ }
+if (save.course !== 2) { save.best = null; save.course = 2; }
+const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* ignore */ } };
+
+// ---------------------------------------------------------------- scene
+const canvas = $('view');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+} catch (e) {
+  $('nogl').hidden = false;
+  throw e;
+}
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x0b0d2c, 0.0082);
+scene.add(new THREE.HemisphereLight(0x8fc4ff, 0x4a1f7a, 1.5));
+const moon = new THREE.DirectionalLight(0xcfe0ff, 1.25);
+moon.position.set(-0.5, 1, 0.35);
+scene.add(moon);
+
+const world = createWorld(scene);
+const avalanche = createAvalanche(scene);
+const powder = createParticles(scene, 1400, false);
+const sparks = createParticles(scene, 500, true);
+const snowMat = createSnow(scene, matchMedia('(pointer: coarse)').matches ? 700 : 1500);
+const speedLines = createSpeedLines(scene);
+const glow = createGlow(renderer);
+const audio = createAudio();
+audio.setVolumes(save.music, save.sfx);
+
+const makePlayer = i => ({
+  i, model: createRiderModel(scene, PALETTES[i]), cam: new THREE.PerspectiveCamera(66, 1, 0.3, 900),
+  sim: createRider(), prev: {}, view: {}, camD: 0, camY: 2.7, fov: 66, shake: 0, kick: 0, hud: null, input: {}, toast: 0, beat: 0,
+});
+const players = [0, 1, 2, 3, 4].map(makePlayer);
+players.slice(1).forEach(p => p.model.setVisible(false));
+
+// kind: 'solo' time trial, 'versus' split screen, 'bots' one player against four AI riders
+let kind = 'solo', ending = false, standingsAge = 0;
+const humans = () => (versus ? 2 : 1);
+const racers = () => (kind === 'bots' ? 5 : humans());
+
+const nameTags = ROSTER.map((who, i) => {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.font = 'bold 40px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 8; g.strokeStyle = 'rgba(4,5,22,.9)'; g.strokeText(who.name, 128, 32);
+  g.fillStyle = '#' + PALETTES[i + 1].board.toString(16).padStart(6, '0'); g.fillText(who.name, 128, 32);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false }));
+  tag.scale.set(1.45, 0.36, 1); tag.visible = false;
+  scene.add(tag);
+  return tag;
+});
+const nameOf = p => (p.bot ? p.bot.name : 'YOU');
+const ordinal = n => `${n}${['st', 'nd', 'rd'][n - 1] || 'th'}`;
+// finished riders by time, then everyone else by distance
+const standings = () => players.slice(0, racers()).sort((a, b) =>
+  (a.sim.finished ? a.sim.finishTime : 1e6 - a.sim.s) - (b.sim.finished ? b.sim.finishTime : 1e6 - b.sim.s));
+
+let mode = 'title', versus = false, clock = 0, acc = 0, countdown = 0, endTimer = 0, winner = -1;
+let replay = null, inspect = null, frozen = false, glowOff = false, slow = 0;
+
+const snapshot = p => { p.prev.s = p.sim.s; p.prev.d = p.sim.d; p.prev.y = p.sim.y; p.prev.aS = p.sim.aS; };
+function lerped(p, a) {
+  const r = p.sim, q = p.prev;
+  const jump = Math.abs(r.s - q.s) > 6 || r.dead; // respawn: no smoothing
+  return Object.assign(p.view, {
+    r, s: jump ? r.s : q.s + (r.s - q.s) * a, d: jump ? r.d : q.d + (r.d - q.d) * a,
+    y: jump ? r.y : q.y + (r.y - q.y) * a, aS: Math.abs(r.aS - q.aS) > 6 ? r.aS : q.aS + (r.aS - q.aS) * a,
+  });
+}
+
+function resetRace() {
+  const seed = (Math.random() * 1e9) | 0;
+  players.forEach(p => {
+    p.sim = createRider();
+    p.sim.d = versus ? (p.i ? 2.2 : -2.2) : kind === 'bots' ? [0, -3, 3, -5.5, 5.5][p.i] : 0;
+    p.bot = kind === 'bots' && p.i > 0 ? createBot(p.i - 1, seed) : null;
+    p.model.setVisible(p.i < racers());
+    snapshot(p); lerped(p, 1); p.look = null; p.model.reset();
+    p.camD = p.sim.d; p.camY = 2.7; p.fov = 66; p.shake = 0; p.kick = 0; p.toast = 0; p.lastSection = -1;
+  });
+  powder.clear(); sparks.clear();
+  acc = 0; winner = -1; endTimer = 0; ending = false;
+  nameTags.forEach(t => { t.visible = false; });
+}
+
+// ---------------------------------------------------------------- HUD
+function buildHud() {
+  const hud = $('hud');
+  hud.innerHTML = '';
+  hud.className = versus ? `versus ${splitMode()}` : '';
+  players.slice(0, humans()).forEach(p => {
+    const el = document.createElement('div');
+    el.className = `pane p${p.i + 1}`;
+    el.innerHTML = `<div class="danger"></div><div class="flash"></div>
+      <div class="top"><div class="left"><b class="who">${versus ? 'PLAYER ' + (p.i + 1) : kind === 'bots' ? 'RACE · VS 4 BOTS' : 'TIME TRIAL'}</b><span class="sec"></span></div>
+      <div class="mid"><div class="time"></div><div class="place"></div></div><div class="right"><span class="spd"></span><span class="deaths"></span></div></div>
+      <div class="msg"></div><div class="hint"></div>
+      <div class="bottom"><span class="gap"></span><div class="bar"><i class="ava"></i>${kind === 'bots' ? ROSTER.map((_, i) => `<i class="rival" style="background:#${PALETTES[i + 1].board.toString(16).padStart(6, '0')}"></i>`).join('') : ''}<i class="dot"></i></div><span class="togo"></span></div>`;
+    hud.appendChild(el);
+    p.hud = Object.fromEntries(['danger', 'flash', 'sec', 'time', 'spd', 'deaths', 'msg', 'hint', 'gap', 'ava', 'dot', 'togo'].map(k => [k, el.querySelector('.' + k)]));
+    p.hud.el = el;
+    p.hud.place = el.querySelector('.place');
+    p.hud.rivals = [...el.querySelectorAll('.rival')];
+  });
+}
+
+function toast(p, text, seconds = 1.4, cls = '') {
+  if (!p.hud) return;
+  p.hud.msg.innerHTML = text;
+  p.hud.msg.className = 'msg show ' + cls;
+  p.toast = seconds;
+}
+
+const CAUSES = { crystal: 'ice crystal', rock: 'boulder', log: 'fallen pillar', arch: 'low beam', wall: 'canyon wall', fall: 'the chasm', face: 'chasm edge', avalanche: 'buried alive' };
+
+function hintFor(p) {
+  if (save.hinted && save.best) return '';
+  const s = p.sim.s, dev = input.device;
+  const key = versus ? null : dev;
+  const k = (keys, pad, touch) => key === 'pad' ? pad : key === 'touch' ? touch : keys;
+  const two = (a, b) => (p.i ? b : a);
+  if (s < 66) return `Steer with <b>${versus ? two('A / D', '← / →') : k('A / D', 'the left stick', '◀ ▶')}</b>`;
+  if (s > 100 && s < 160) return `<b>${versus ? two('SPACE', '↑') : k('SPACE', 'A', 'JUMP')}</b> to jump. Hold it to fly higher`;
+  if (s > 172 && s < 228) return `<b>${versus ? two('S', '↓') : k('S', 'LT', 'BRAKE')}</b> brakes for tight lines, but the avalanche never does`;
+  if (s > 618 && s < 650) return 'Jump onto the <b class="cy">light rail</b> to grind for speed';
+  if (s > 978 && s < 1003) return `Over the cliff, press <b>${versus ? two('LEFT SHIFT', 'RIGHT SHIFT') : k('SHIFT', 'X', 'SLAM')}</b> to air-slam`;
+  if (s > 1192 && s < 1232) return 'Too wide to jump. <b class="cy">Ride the rail</b>';
+  return '';
+}
+
+function updateHud(p, dt) {
+  const h = p.hud, r = p.sim;
+  if (!h) return;
+  h.time.textContent = fmt(r.finished ? r.finishTime : r.time);
+  h.spd.textContent = `${Math.round(r.dead ? 0 : r.vs * 3.6)} km/h`;
+  h.deaths.textContent = `✕ ${r.deaths}`;
+  let sec = 0;
+  while (sec + 1 < SECTIONS.length && r.s >= SECTIONS[sec + 1][0]) sec++;
+  h.sec.textContent = SECTIONS[sec][1];
+  const gap = Math.max(0, r.s - r.aS);
+  h.gap.textContent = `AVALANCHE ${Math.round(gap)} m`;
+  h.gap.classList.toggle('hot', gap < 22);
+  h.dot.style.left = `${clamp(r.s / LENGTH, 0, 1) * 100}%`;
+  h.ava.style.width = `${clamp(r.aS / LENGTH, 0, 1) * 100}%`;
+  h.togo.textContent = `${Math.max(0, Math.round(LENGTH - r.s))} m`;
+  const danger = r.finished ? 0 : r.dead ? (r.cause === 'avalanche' ? 1 : 0) : clamp((30 - gap) / 24, 0, 1);
+  p.danger = danger;
+  h.danger.style.opacity = Math.min(1, danger * 1.25) * (0.8 + Math.sin(clock * 9) * 0.2);
+  if (kind === 'bots') {
+    const place = standings().indexOf(p) + 1;
+    h.place.textContent = `${ordinal(place)} / ${racers()}`;
+    h.rivals.forEach((dot, i) => { dot.style.left = `${clamp(players[i + 1].sim.s / LENGTH, 0, 1) * 100}%`; });
+  }
+  p.toast -= dt;
+  if (p.toast <= 0) h.msg.className = 'msg';
+  const hint = mode === 'race' && !r.dead ? hintFor(p) : '';
+  if (h.hint.dataset.t !== hint) { h.hint.dataset.t = hint; h.hint.innerHTML = hint; h.hint.classList.toggle('show', !!hint); }
+  if (danger > 0.35 && !r.dead && mode === 'race') {
+    p.beat -= dt;
+    if (p.beat <= 0) { audio.play('beat'); p.beat = 1.0 - danger * 0.55; }
+  }
+}
+
+// ---------------------------------------------------------------- events
+const col = h => new THREE.Color(h);
+const SNOW = col(0xdcebff), CYAN = col(0x7ff4ff), LIME = col(0xc8ff55), GOLD = col(0xffc45a);
+
+function spray(p, x, y, z, n, spread, up, size = 0.22, color = SNOW, sys = powder) {
+  for (let i = 0; i < n; i++) {
+    sys.emit(x + (Math.random() - 0.5) * 0.6, y, z + (Math.random() - 0.5) * 0.8,
+      (Math.random() - 0.5) * spread, Math.random() * up, -p.sim.vs * (0.45 + Math.random() * 0.3),
+      size * (0.6 + Math.random()), 0.35 + Math.random() * 0.45, color, 0.85);
+  }
+}
+
+const nearPlayer = p => Math.abs(p.sim.s - players[0].sim.s) < 55;
+
+// rivals are seen but not heard: no sound, shake or screen messages of their own
+function handleBot(p, e) {
+  const r = p.sim;
+  p.model.event(e, r);
+  if (e.type === 'respawn') snapshot(p);
+  else if ((e.type === 'jump' || (e.type === 'land' && e.impact > 2)) && nearPlayer(p)) spray(p, centerX(r.s) + r.d, r.y, -r.s, 8, 6, 3);
+  else if (e.type === 'finish' && standings()[0] === p && !players[0].sim.finished) {
+    audio.play('checkpoint');
+    toast(players[0], `${p.bot.name} WINS<small>finish to take your place</small>`, 2.6, 'gold');
+  }
+}
+
+function handle(p, e) {
+  if (p.bot) return handleBot(p, e);
+  const r = p.sim, m = p.model;
+  m.event(e, r);
+  const x = centerX(r.s) + r.d, z = -r.s;
+  switch (e.type) {
+    case 'jump': audio.play('jump'); spray(p, x, r.y, z, 16, 5, 3); break;
+    case 'slamStart': audio.play('slamStart'); break;
+    case 'land':
+      if (e.big) {
+        audio.play('slam'); p.shake = Math.max(p.shake, 0.55); p.kick = 1;
+        spray(p, x, r.y + 0.1, z, 60, 19, 6, 0.3);
+        spray(p, x, r.y + 0.2, z, 24, 14, 5, 0.3, LIME, sparks);
+        toast(p, 'SLAM BOOST', 1, 'lime');
+      } else if (e.impact > 2 && e.air > 0.15) {
+        audio.play('land', e.impact); p.shake = Math.max(p.shake, Math.min(0.35, e.impact * 0.018));
+        spray(p, x, r.y + 0.05, z, 14 + e.impact * 2, 9, 4, 0.3);
+      }
+      break;
+    case 'railOn': audio.play('railOn'); p.shake = 0.15; toast(p, 'GRIND', 0.8, 'cy'); break;
+    case 'boost': audio.play('boost'); p.kick = 1; toast(p, 'BOOST', 0.7, 'lime'); break;
+    case 'checkpoint': audio.play('checkpoint'); toast(p, 'CHECKPOINT', 1.1, 'green'); break;
+    case 'shatter':
+      audio.play('shatter'); p.shake = 0.8;
+      toast(p, `SHATTERED<small>${CAUSES[e.cause] || ''}</small>`, 1.0, 'red');
+      p.hud?.flash.animate([{ opacity: 0.75 }, { opacity: 0 }], { duration: 420, easing: 'ease-out' });
+      break;
+    case 'respawn': snapshot(p); p.camD = r.d; p.camY = 2.7; break;
+    case 'finish':
+      audio.play('finish');
+      if (kind === 'bots') {
+        const place = standings().indexOf(p) + 1;
+        ending = true; endTimer = 2.0;
+        toast(p, place === 1 ? 'YOU WIN' : `${ordinal(place)} PLACE`, 3, 'gold');
+      } else if (winner < 0) { winner = p.i; endTimer = 2.0; toast(p, versus ? 'YOU WIN' : 'FINISH', 3, 'gold'); }
+      else toast(p, 'FINISH', 3, 'gold');
+      break;
+  }
+}
+
+function emitContinuous(p, dt) {
+  const r = p.sim;
+  if (r.dead || (p.bot && !nearPlayer(p))) return;
+  const x = centerX(r.s) + r.d, z = -r.s;
+  // snow boiling past from behind as the slide closes in
+  const near = clamp((40 - (r.s - r.aS)) / 30, 0, 1);
+  if (near > 0 && !r.finished && !p.bot) for (let i = 0; i < near * 5; i++) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    powder.emit(x + side * (1.6 + Math.random() * 6), r.y + Math.random() * 3.2, z + 1 + Math.random() * 7,
+      -side * Math.random() * 2, Math.random() * 3, -r.vs * (1.25 + Math.random() * 0.35),
+      0.08 + Math.random() * 0.2 * near, 0.4 + Math.random() * 0.3, SNOW, 0.3 + near * 0.45, 7);
+  }
+  p.emit = (p.emit || 0) + dt;
+  while (p.emit > 1 / 60) {
+    p.emit -= 1 / 60;
+    if (r.grounded) {
+      const carve = Math.abs(r.vd) / 12.5;
+      const n = r.braking ? 7 : Math.round(carve * 4 + (Math.random() < 0.6 ? 1 : 0));
+      const side = -Math.sign(r.vd) * 0.35;
+      for (let i = 0; i < n; i++) {
+        powder.emit(x + side + (Math.random() - 0.5) * 0.35, r.y + 0.05, z + 0.3 + Math.random() * 0.5,
+          -r.vd * 0.25 + (Math.random() - 0.5) * 3, 0.8 + Math.random() * (1.5 + carve * 4), -r.vs * (0.6 + Math.random() * 0.25),
+          0.12 + Math.random() * (0.16 + carve * 0.25), 0.3 + Math.random() * 0.45, SNOW, 0.7);
+      }
+    }
+    if (r.rail >= 0) for (let i = 0; i < 4; i++) {
+      sparks.emit(x, r.y, z, (Math.random() - 0.5) * 8, Math.random() * 4, -r.vs * (0.5 + Math.random() * 0.4), 0.11, 0.3, Math.random() < 0.5 ? CYAN : GOLD, 1, 16);
+    }
+    if (r.boost > 6) sparks.emit(x + (Math.random() - 0.5), r.y + 0.3 + Math.random(), z + 0.6, 0, 0, -r.vs * 0.55, 0.14, 0.3, LIME, 0.8, 0);
+  }
+}
+
+// ---------------------------------------------------------------- layout
+let W = 0, H = 0, PR = 1;
+const splitMode = () => (save.split === 'stacked' ? 'stacked' : 'side');
+function resize() {
+  W = innerWidth; H = innerHeight;
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  PR = Math.min(devicePixelRatio || 1, coarse ? 1.35 : 1.6);
+  renderer.setPixelRatio(PR);
+  renderer.setSize(W, H, false);
+  glow.resize(Math.floor(W * PR), Math.floor(H * PR));
+  checkRotate();
+}
+function views() {
+  if (!versus || mode === 'title') return [[0, 0, W, H]];
+  return splitMode() === 'side'
+    ? [[0, 0, Math.floor(W / 2) - 1, H], [Math.floor(W / 2) + 1, 0, W - Math.floor(W / 2) - 1, H]]
+    : [[0, Math.floor(H / 2) + 1, W, H - Math.floor(H / 2) - 1], [0, 0, W, Math.floor(H / 2) - 1]];
+}
+
+// ---------------------------------------------------------------- camera
+const arches = HAZARDS.filter(h => h.type === 'arch');
+function aimCamera(p, dt) {
+  const v = p.view, r = p.sim, cam = p.cam;
+  if (!r.dead) {
+    const groundBehind = baseY(Math.max(-55, v.s - 6.4));
+    p.camD = damp(p.camD, v.d, 9, dt);
+    p.camY = damp(p.camY, Math.max(groundBehind + 2.2, v.y + 1.95) - v.y, 6, dt);
+    const stretch = clamp((r.vs - 28) / 20, 0, 1);
+    const back = 4.3 + stretch * 0.9;
+    cam.position.set(centerX(v.s - back) + p.camD * 0.93, v.y + p.camY, -(v.s - back));
+    // duck under overhead beams instead of flying through them
+    const camS = v.s - back;
+    for (const h of arches) {
+      const near = clamp(1 - (Math.abs(camS - h.s) - 2) / 9, 0, 1);
+      if (near > 0) cam.position.y += Math.min(0, baseY(h.s) + 1.7 - cam.position.y) * near * near * (3 - 2 * near);
+    }
+    const ahead = v.s + 9;
+    p.look = new THREE.Vector3(centerX(ahead) * 0.8 + centerX(v.s) * 0.2 + v.d * 0.93, baseY(ahead) * 0.45 + v.y * 0.55 + 0.7, -ahead);
+    const want = 58 + clamp((r.vs - 18) * 0.6, 0, 17) + p.kick * 9 + (r.boost > 4 ? 3 : 0);
+    p.fov = damp(p.fov, want, 5, dt);
+  }
+  p.kick = damp(p.kick, 0, 2.2, dt);
+  cam.lookAt(p.look || toWorld(v.s + 9, v.d, v.y));
+  p.shake = damp(p.shake, 0, 5, dt);
+  if (save.shake) {
+    const k = p.shake + (p.danger || 0) * 0.09 + (r.dead ? 0 : clamp((r.vs - 34) / 14, 0, 1) * 0.02);
+    cam.position.x += (Math.random() - 0.5) * k * 0.5;
+    cam.position.y += (Math.random() - 0.5) * k * 0.5;
+    cam.rotateZ((Math.random() - 0.5) * k * 0.035 - (r.dead ? 0 : r.vd * 0.0035));
+  }
+}
+
+let orbit = 0;
+function titleCamera(dt) {
+  const p = players[0], cam = p.cam, v = p.view;
+  orbit += dt * 0.22;
+  const a = Math.sin(orbit) * 0.75 + 0.5;
+  cam.position.set(centerX(v.s) + v.d + Math.sin(a) * 4.6, v.y + 1.7 + Math.sin(orbit * 0.7) * 0.3, -v.s + Math.cos(a) * 4.6);
+  cam.lookAt(centerX(v.s) + v.d - (W > H ? 1.5 : 0), v.y + 1.0, -v.s);
+  p.fov = 56;
+}
+
+// ---------------------------------------------------------------- frame
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+  last = now;
+  if (!frozen) tick(dt);
+  render(dt);
+  // a device that cannot hold the frame rate loses the glow pass for this visit
+  if (mode === 'race' && save.glow && !glowOff) {
+    slow = dt > 1 / 33 ? slow + dt : Math.max(0, slow - dt * 2);
+    if (slow > 4) glowOff = true;
+  }
+}
+
+function tick(dt) {
+  input.poll();
+  if (mode === 'paused' || mode === 'rotate') return;
+  clock += dt;
+  const n = racers();
+  if (mode === 'count') {
+    const before = Math.ceil(countdown / 0.6);
+    countdown -= dt;
+    const after = Math.ceil(countdown / 0.6);
+    if (after !== before) {
+      const big = $('count');
+      if (countdown > 0) { audio.play('count'); big.textContent = after; }
+      else { audio.play('go'); big.textContent = 'GO'; mode = 'race'; acc = 0; setTimeout(() => { big.textContent = ''; }, 600); }
+      big.animate([{ transform: 'scale(1.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 180 });
+    }
+  }
+  if (mode === 'race') {
+    for (let i = 0; i < humans(); i++) players[i].input = input.read(i, versus);
+    acc += dt;
+    let stepped = false;
+    while (acc >= STEP) {
+      acc -= STEP; stepped = true;
+      for (let i = 0; i < n; i++) {
+        const p = players[i], ev = [];
+        snapshot(p);
+        if (replay && i === 0) p.input = replay();
+        if (p.bot) p.input = p.bot.drive(p.sim);
+        stepRider(p.sim, p.input, ev);
+        for (const e of ev) handle(p, e);
+      }
+    }
+    if (stepped) input.consume();
+    for (let i = 0; i < n; i++) emitContinuous(players[i], dt);
+    if (winner >= 0 || ending) { endTimer -= dt; if (endTimer <= 0) showResults(); }
+    if (!save.hinted && players[0].sim.s > 1240) { save.hinted = true; persist(); }
+  }
+  if (mode === 'results') { // finishers coast on, rivals still on the hill keep racing
+    for (let i = 0; i < n; i++) {
+      const p = players[i];
+      if (p.sim.finished) { snapshot(p); stepRider(p.sim, {}, null, dt); }
+    }
+    if (kind === 'bots') {
+      acc += dt;
+      while (acc >= STEP) {
+        acc -= STEP;
+        for (const p of players) if (p.bot && !p.sim.finished) {
+          const ev = [];
+          snapshot(p); stepRider(p.sim, p.bot.drive(p.sim), ev);
+          for (const e of ev) handle(p, e);
+        }
+      }
+      standingsAge += dt;
+      if (standingsAge > 0.5) { standingsAge = 0; $('resBody').innerHTML = standingsHtml(); }
+    }
+  }
+  powder.update(dt); sparks.update(dt);
+  world.update(clock);
+
+  let danger = 0, speed = 0, turn = 0, rail = false;
+  const alpha = mode === 'race' || (mode === 'results' && kind === 'bots') ? acc / STEP : 1;
+  for (let i = 0; i < n; i++) {
+    const p = players[i], r = p.sim;
+    const v = lerped(p, alpha);
+    const g = r.rail >= 0 ? v.y : groundY(v.s, v.d);
+    p.model.update(v, dt, clock, p.input, g);
+    if (p.bot) {
+      const me = players[0].view, tag = nameTags[i - 1];
+      // a rival between the camera and you would hide the hazards
+      const blocking = v.s < me.s - 0.6 && v.s > me.s - 8 && Math.abs(v.d - me.d) < 2;
+      if (blocking && !r.dead) p.model.setVisible(false);
+      tag.visible = !r.dead && !blocking && Math.abs(v.s - me.s) < 90;
+      tag.position.set(centerX(v.s) + v.d, v.y + 2.25, -v.s);
+    }
+    if (mode !== 'title') updateHud(p, dt);
+    if (mode === 'race' && !r.dead && !p.bot) {
+      danger = Math.max(danger, p.danger || 0); speed = Math.max(speed, r.vs);
+      if (r.grounded) turn = Math.max(turn, Math.abs(r.vd) / 12.5 + (r.braking ? 0.6 : 0));
+      rail ||= r.rail >= 0;
+    }
+  }
+  audio.ambience({ speed, turn, rail, danger });
+}
+
+function render(dt) {
+  const useGlow = save.glow && !glowOff;
+  const target = useGlow ? glow.target : null;
+  const list = views();
+  if (target) { target.scissorTest = true; } else renderer.setScissorTest(true);
+  list.forEach(([x, y, w, h], i) => {
+    const p = players[i], cam = p.cam;
+    if (mode === 'title' || mode === 'howto') titleCamera(dt);
+    else if (mode !== 'paused' && mode !== 'rotate') aimCamera(p, dt);
+    if (inspect) {
+      const v = p.view, x0 = centerX(v.s) + v.d;
+      cam.position.set(x0 + inspect[0], v.y + inspect[1], -v.s + inspect[2]);
+      cam.lookAt(x0, v.y + 0.8, -v.s); p.fov = 40;
+    }
+    const aspect = w / h;
+    let fov = p.fov;
+    if (aspect < 1.6) fov = Math.min(98, 2 * Math.atan(Math.tan(fov * Math.PI / 360) * Math.pow(1.6 / aspect, 0.6)) * 180 / Math.PI);
+    cam.aspect = aspect; cam.fov = fov; cam.updateProjectionMatrix();
+    const live = mode === 'race' && !p.sim.dead;
+    const menuShot = mode === 'title' || mode === 'howto';
+    avalanche.update(menuShot ? -54 : p.view.aS, clock, menuShot || p.sim.finished ? null : p.view);
+    world.follow(cam);
+    snowMat.uniforms.time.value = clock;
+    snowMat.uniforms.cam.value.copy(cam.position);
+    const scale = h * PR / (2 * Math.tan(fov * Math.PI / 360));
+    snowMat.uniforms.scale.value = powder.mat.uniforms.scale.value = sparks.mat.uniforms.scale.value = scale;
+    speedLines.update(cam, live ? clamp((p.sim.vs - 37) / 14, 0, 0.7) + p.kick * 0.35 : 0, clock);
+    if (target) {
+      target.viewport.set(x * PR, y * PR, w * PR, h * PR); target.scissor.copy(target.viewport);
+      renderer.setRenderTarget(target);
+    } else {
+      renderer.setRenderTarget(null);
+      renderer.setViewport(x, y, w, h); renderer.setScissor(x, y, w, h);
+    }
+    renderer.render(scene, cam);
+  });
+  if (target) {
+    target.scissorTest = false;
+    renderer.setRenderTarget(null); renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
+    glow.composite();
+  } else { renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); }
+}
+
+// ---------------------------------------------------------------- menus
+let screen = 'title', back = 'title', focusAt = 0, lockUntil = 0;
+const items = () => screen ? [...$(screen).querySelectorAll('button,input')].filter(e => !e.hidden && e.offsetParent !== null) : [];
+function focus(i) {
+  const list = items();
+  if (!list.length) return;
+  focusAt = (i + list.length) % list.length;
+  list[focusAt].focus({ preventScroll: false });
+}
+function show(name) {
+  screen = name;
+  for (const el of document.querySelectorAll('.screen')) el.hidden = el.id !== name;
+  $('hud').hidden = ['title', 'howto'].includes(mode);
+  $('touch').hidden = !(input.device === 'touch' && (mode === 'race' || mode === 'count'));
+  $('pauseBtn').hidden = !(mode === 'race' || mode === 'count');
+  if (name) focus(0);
+  else document.activeElement?.blur?.();
+}
+
+function toTitle() {
+  mode = 'title'; kind = 'solo'; versus = false; audio.setPlaying(false); $('count').textContent = '';
+  resetRace();
+  $('bestline').textContent = save.best ? `PERSONAL BEST ${fmt(save.best)}` : 'ONE HIT AND YOU SHATTER';
+  show('title');
+}
+
+function start(k, skipHowto) {
+  kind = k; versus = k === 'versus';
+  if (!save.seen && !skipHowto) { openHowto(true); return; }
+  resetRace();
+  mode = 'count'; countdown = 1.8;
+  $('count').textContent = '3'; audio.play('count'); audio.setPlaying(true);
+  buildHud();
+  $('touch').className = versus ? 'versus' : '';
+  input.clear();
+  show(null);
+  checkRotate();
+}
+
+let howtoStarts = false;
+function openHowto(starting) {
+  howtoStarts = starting;
+  mode = 'howto';
+  $('howtoGo').textContent = starting ? 'DROP IN' : 'GOT IT';
+  $('howto').dataset.device = input.device;
+  show('howto');
+}
+
+function pause() {
+  if (mode !== 'race' && mode !== 'count') return;
+  back = mode; mode = 'paused';
+  audio.ambience({}); audio.setPlaying(false);
+  show('pause');
+}
+function resume() {
+  mode = back; audio.setPlaying(true); input.clear(); last = performance.now();
+  show(null);
+}
+
+function openSettings() {
+  $('settings').dataset.from = screen;
+  $('setMusic').value = save.music; $('setSfx').value = save.sfx;
+  syncSettings();
+  show('settings');
+}
+function syncSettings() {
+  $('setShake').textContent = `SCREEN SHAKE: ${save.shake ? 'ON' : 'OFF'}`;
+  $('setGlow').textContent = `NEON GLOW: ${save.glow && !glowOff ? 'ON' : 'OFF'}`;
+  $('setSplit').textContent = `SPLIT SCREEN: ${save.split === 'side' ? 'SIDE BY SIDE' : 'STACKED'}`;
+  $('setReset').textContent = save.best ? 'ERASE PERSONAL BEST' : 'NO PERSONAL BEST YET';
+}
+function closeSettings() { persist(); show($('settings').dataset.from || 'title'); }
+
+function standingsHtml() {
+  return `<ol class="standings">${standings().map((p, i) => `<li class="${p.bot ? '' : 'you'}">
+    <b>${ordinal(i + 1)}</b><span>${nameOf(p)}</span>
+    <em>${p.sim.finished ? fmt(p.sim.finishTime) : `${Math.max(0, Math.round(LENGTH - p.sim.s))} m to go`}</em>
+    <i>✕ ${p.sim.deaths}</i></li>`).join('')}</ol>`;
+}
+
+function showResults() {
+  mode = 'results'; audio.setPlaying(false); audio.ambience({});
+  winner = Math.max(0, winner);
+  const r = players[winner].sim;
+  let html;
+  if (kind === 'bots') {
+    const place = standings().indexOf(players[0]) + 1;
+    save.hinted = true; persist();
+    $('resTitle').textContent = place === 1 ? 'YOU WIN THE RACE' : `YOU FINISHED ${ordinal(place).toUpperCase()}`;
+    ending = false; standingsAge = 0;
+    html = standingsHtml();
+  } else if (versus) {
+    const o = players[1 - winner].sim;
+    $('resTitle').textContent = `PLAYER ${winner + 1} WINS`;
+    html = `<div class="big">${fmt(r.finishTime)}</div>
+      <p>Player ${winner + 1}: ${r.deaths} shatter${r.deaths === 1 ? '' : 's'}</p>
+      <p>Player ${2 - winner}: ${Math.max(0, Math.round(LENGTH - o.s))} m short, ${o.deaths} shatter${o.deaths === 1 ? '' : 's'}</p>`;
+  } else {
+    const prev = save.best, record = !prev || r.finishTime < prev;
+    if (record) { save.best = r.finishTime; }
+    save.hinted = true; persist();
+    $('resTitle').textContent = record ? 'NEW PERSONAL BEST' : 'YOU OUTRAN IT';
+    html = `<div class="big">${fmt(r.finishTime)}</div>
+      <p>${prev ? (record ? `${(prev - r.finishTime).toFixed(2)}s faster than before` : `Best ${fmt(prev)} (+${(r.finishTime - prev).toFixed(2)}s)`) : 'First run on the board'}</p>
+      <p>${r.deaths} shatter${r.deaths === 1 ? '' : 's'} · top speed ${Math.round(r.topSpeed * 3.6)} km/h · ${r.grinds} grind${r.grinds === 1 ? '' : 's'} · ${r.slams} slam${r.slams === 1 ? '' : 's'}</p>`;
+  }
+  $('resBody').innerHTML = html;
+  lockUntil = performance.now() + 700; // a late jump press must not skip the results
+  show('results');
+}
+
+function checkRotate() {
+  const portrait = innerHeight > innerWidth && matchMedia('(pointer: coarse)').matches;
+  $('rotate').hidden = !portrait;
+  if (portrait && (mode === 'race' || mode === 'count')) pause();
+}
+
+function onMenu(nav, source) {
+  audio.init();
+  if (mode === 'race' || mode === 'count') {
+    if (nav === 'pause' || (nav === 'back' && source !== 'pad')) pause();
+    return;
+  }
+  if (!screen) return;
+  const el = items()[focusAt];
+  if (nav === 'up') { focus(focusAt - 1); audio.play('ui'); }
+  else if (nav === 'down') { focus(focusAt + 1); audio.play('ui'); }
+  else if (nav === 'left' || nav === 'right') {
+    if (el?.type === 'range') { el.value = +el.value + (nav === 'left' ? -0.1 : 0.1); el.dispatchEvent(new Event('input')); }
+    else focus(focusAt + (nav === 'left' ? -1 : 1));
+    audio.play('ui');
+  } else if (nav === 'ok') { if (performance.now() > lockUntil) el?.click(); }
+  else if (nav === 'back' || (nav === 'pause' && screen === 'pause')) {
+    if (screen === 'pause') resume();
+    else if (screen === 'settings') closeSettings();
+    else if (screen === 'howto') toTitle();
+    else if (screen === 'results') toTitle();
+  }
+}
+const input = createInput(onMenu);
+input.bindTouch($('touch'));
+
+const click = (id, fn) => $(id).addEventListener('click', () => { audio.init(); audio.play('ok'); fn(); });
+click('bSolo', () => start('solo'));
+click('bBots', () => start('bots'));
+click('bVersus', () => start('versus'));
+click('bHow', () => openHowto(false));
+click('bSettings', openSettings);
+click('bFull', () => { const d = document.documentElement; (document.fullscreenElement ? document.exitFullscreen() : d.requestFullscreen?.())?.catch?.(() => {}); });
+click('howtoGo', () => { save.seen = true; persist(); if (howtoStarts) start(kind, true); else toTitle(); });
+click('pResume', resume);
+click('pCheck', () => {
+  resume();
+  for (let i = 0; i < humans(); i++) {
+    const p = players[i];
+    if (!p.sim.dead && !p.sim.finished) { p.sim.dead = true; p.sim.deadT = 1; p.sim.deaths++; }
+  }
+});
+click('pRestart', () => start(kind, true));
+click('pSettings', openSettings);
+click('pQuit', toTitle);
+click('rAgain', () => start(kind, true));
+click('rTitle', toTitle);
+click('setBack', closeSettings);
+click('setShake', () => { save.shake = !save.shake; syncSettings(); });
+click('setGlow', () => { save.glow = glowOff ? true : !save.glow; glowOff = false; slow = 0; syncSettings(); });
+click('setSplit', () => { save.split = save.split === 'side' ? 'stacked' : 'side'; syncSettings(); if (players[0].hud && mode !== 'title') $('hud').className = versus ? `versus ${splitMode()}` : ''; });
+click('setReset', () => { save.best = null; persist(); syncSettings(); });
+for (const [id, k] of [['setMusic', 'music'], ['setSfx', 'sfx']]) $(id).addEventListener('input', e => { save[k] = +e.target.value; audio.init(); audio.setVolumes(save.music, save.sfx); persist(); });
+$('pauseBtn').addEventListener('click', pause);
+for (const el of document.querySelectorAll('.screen button')) el.addEventListener('pointerenter', () => { const i = items().indexOf(el); if (i >= 0) focus(i); });
+addEventListener('pointerdown', () => audio.init());
+addEventListener('resize', resize);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+addEventListener('touchstart', () => { input.device = 'touch'; if (mode === 'race' || mode === 'count') $('touch').hidden = false; }, { passive: true });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); pause(); });
+
+// test hook used by the automated playthrough
+window.__shatterline = {
+  get mode() { return mode; }, players,
+  start: k => { save.seen = true; start(k === true ? 'versus' : k || 'solo', true); },
+  setReplay(run) {
+    if (!run) { replay = null; return; }
+    let i = 0;
+    replay = () => run.actions[Math.floor(i++ / run.n)] || { steer: 0 };
+  },
+  // advance the game without drawing, for fast playtests
+  advance(seconds) { for (let t = 0; t < seconds; t += 1 / 60) { tick(1 / 60); if (mode === 'race' || mode === 'results') for (let i = 0; i < humans(); i++) aimCamera(players[i], 1 / 60); } },
+  freeze(on = true) { frozen = on; },
+  inspect(offset) { inspect = offset; },
+};
+
+resize();
+toTitle();
+requestAnimationFrame(function first(now) { last = now; $('boot').hidden = true; frame(now); });

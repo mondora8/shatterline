@@ -1,0 +1,20 @@
+// Regression: race -> pause -> quit leaves a clean title; solo and versus still run.
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const out = process.argv[2];
+const run = JSON.parse(readFileSync(new URL('./run.json', import.meta.url)));
+const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await b.newPage({ viewport: { width: 1280, height: 720 } });
+const errors = []; page.on('pageerror', e => errors.push(e.message));
+await page.goto('file://' + new URL('../dist/index.html', import.meta.url).pathname); await page.waitForTimeout(1200);
+const G = 'window.__shatterline';
+const snap = async n => { await page.waitForTimeout(600); await page.screenshot({ path: `${out}/${n}.png` }); };
+await page.evaluate(`${G}.start('bots'); ${G}.advance(3)`);
+await page.keyboard.press('Escape'); await page.locator('#pQuit').click(); await snap('1-title-after-race');
+await page.locator('#bSolo').click();
+console.log('solo:', await page.evaluate(`(()=>{const g=${G};g.freeze();g.setReplay(${JSON.stringify(run)});g.advance(62);return g.mode+' | '+document.getElementById('resTitle').textContent+' | deaths '+g.players[0].sim.deaths+' | time '+g.players[0].sim.finishTime.toFixed(2)})()`));
+await page.evaluate(`${G}.setReplay(null); ${G}.start('versus'); ${G}.advance(3)`); await snap('2-versus');
+console.log('panes', await page.locator('.pane').count());
+console.log(errors.join('\n') || 'no errors');
+await b.close();
