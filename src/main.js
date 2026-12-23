@@ -5,6 +5,7 @@ import { createWorld, createAvalanche, toWorld } from './world.js';
 import { createRiderModel, PALETTES } from './rider.js';
 import { createParticles, createSnow, createSpeedLines, createGlow } from './fx.js';
 import { createAudio } from './audio.js';
+import { TRACKS } from './music.js';
 import { createInput } from './input.js';
 import { createBot, ROSTER } from './bot.js';
 
@@ -15,7 +16,7 @@ const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`
 
 // ---------------------------------------------------------------- saved data
 const KEY = 'shatterline.v1';
-const save = { best: null, seen: false, hinted: false, music: 0.6, sfx: 0.8, shake: true, glow: true, split: 'side' };
+const save = { best: null, seen: false, hinted: false, music: 0.6, track: 'mix', sfx: 0.8, shake: true, glow: true, split: 'side' };
 try { Object.assign(save, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* storage unavailable */ }
 if (save.course !== 2) { save.best = null; save.course = 2; }
 const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* ignore */ } };
@@ -45,6 +46,10 @@ const speedLines = createSpeedLines(scene);
 const glow = createGlow(renderer);
 const audio = createAudio();
 audio.setVolumes(save.music, save.sfx);
+// 'mix' swaps between the two African styles from one race to the next
+let mixTurn = 0;
+const playTrack = () => audio.setTrack(TRACKS[save.track] ? save.track : ['amapiano', 'afrobeats'][mixTurn % 2]);
+playTrack();
 
 const makePlayer = i => ({
   i, model: createRiderModel(scene, PALETTES[i]), cam: new THREE.PerspectiveCamera(66, 1, 0.3, 900),
@@ -514,7 +519,7 @@ function start(k, skipHowto) {
   if (!save.seen && !skipHowto) { openHowto(true); return; }
   resetRace();
   mode = 'count'; countdown = 1.8;
-  $('count').textContent = '3'; audio.play('count'); audio.setPlaying(true);
+  $('count').textContent = '3'; audio.play('count'); playTrack(); mixTurn++; audio.setPlaying(true);
   buildHud();
   $('touch').className = versus ? 'versus' : '';
   input.clear();
@@ -549,6 +554,7 @@ function openSettings() {
   show('settings');
 }
 function syncSettings() {
+  $('setTrack').textContent = `TRACK: ${TRACKS[save.track] ? TRACKS[save.track].name : 'AMAPIANO + AFROBEATS'}`;
   $('setShake').textContent = `SCREEN SHAKE: ${save.shake ? 'ON' : 'OFF'}`;
   $('setGlow').textContent = `NEON GLOW: ${save.glow && !glowOff ? 'ON' : 'OFF'}`;
   $('setSplit').textContent = `SPLIT SCREEN: ${save.split === 'side' ? 'SIDE BY SIDE' : 'STACKED'}`;
@@ -647,6 +653,11 @@ click('pQuit', toTitle);
 click('rAgain', () => start(kind, true));
 click('rTitle', toTitle);
 click('setBack', closeSettings);
+click('setTrack', () => {
+  const list = ['mix', ...Object.keys(TRACKS)];
+  save.track = list[(list.indexOf(save.track) + 1) % list.length];
+  playTrack(); persist(); syncSettings();
+});
 click('setShake', () => { save.shake = !save.shake; syncSettings(); });
 click('setGlow', () => { save.glow = glowOff ? true : !save.glow; glowOff = false; slow = 0; syncSettings(); });
 click('setSplit', () => { save.split = save.split === 'side' ? 'stacked' : 'side'; syncSettings(); if (players[0].hud && mode !== 'title') $('hud').className = versus ? `versus ${splitMode()}` : ''; });

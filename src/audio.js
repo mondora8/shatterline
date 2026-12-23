@@ -1,7 +1,10 @@
-// All sound is synthesised here: an original synthwave loop plus effects.
+// All sound is synthesised here: the effects, and the music from music.js.
+import { createMusic } from './music.js';
+
 export function createAudio() {
   let ctx = null, master, music, sfx, noise, loops;
   let musicVol = 0.6, sfxVol = 0.8, step = 0, nextTime = 0, intensity = 0, playing = false, timer = null;
+  let tracks, track = 'amapiano';
 
   function init() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
@@ -29,6 +32,7 @@ export function createAudio() {
     const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 3;
     o.connect(f); f.connect(g); g.connect(sfx); o.start();
     loops.tone = { o, g };
+    tracks = createMusic(ctx, noise, music);
     nextTime = ctx.currentTime + 0.1;
     timer = setInterval(schedule, 30);
     ctx.resume();
@@ -60,26 +64,10 @@ export function createAudio() {
     s.start(t, Math.random() * 1.2); s.stop(t + dur + 0.05);
   }
 
-  // Am - F - C - G, 126 bpm
-  const CHORDS = [[57, 60, 64], [53, 57, 60], [48, 55, 64], [55, 59, 62]];
-  const LEAD = [76, 0, 0, 74, 0, 72, 0, 0, 69, 0, 0, 0, 72, 0, 74, 0, 76, 0, 0, 79, 0, 76, 0, 0, 74, 0, 0, 0, 0, 0, 0, 0];
   function schedule() {
     if (!ctx) return;
-    const s16 = 60 / 126 / 4;
     if (nextTime < ctx.currentTime - 0.2) nextTime = ctx.currentTime + 0.05;
-    while (nextTime < ctx.currentTime + 0.12) {
-      const t = nextTime, i = step % 16, bar = Math.floor(step / 16), ch = CHORDS[bar % 4];
-      if (playing) {
-        if (i % 4 === 0) voice(t, 'sine', 140, 0.16, 0.8, music, 42);
-        if (i % 8 === 4) burst(t, 'bandpass', 1800, 0.14, 0.35, music);
-        if (i % 4 === 2 || (intensity > 0.4 && i % 2 === 1)) burst(t, 'highpass', 8000, 0.04, 0.16, music);
-        if (i % 2 === 0) voice(t, 'sawtooth', hz(ch[0] - 24 + (i % 4 === 2 ? 12 : 0)), s16 * 1.7, 0.2, music, 0, 500 + intensity * 900);
-        if (intensity > 0.15 || bar % 8 >= 4) voice(t, 'square', hz(ch[[0, 1, 2, 1][i % 4]] + 12), s16 * 0.9, 0.035 + intensity * 0.03, music, 0, 2400);
-      } else if (i % 4 === 0) voice(t, 'triangle', hz(ch[(i / 4) % 3] + 12), 0.9, 0.06, music);
-      if (i === 0) for (const n of ch) voice(t, 'sawtooth', hz(n), s16 * 15, 0.028, music, 0, 1100);
-      if (bar % 8 >= 4 && LEAD[(step % 32)]) voice(t, 'triangle', hz(LEAD[step % 32]), s16 * 3, 0.12, music);
-      step++; nextTime += s16;
-    }
+    while (nextTime < ctx.currentTime + 0.12) nextTime = tracks.step(nextTime, step++, track, { playing, intensity });
   }
 
   const set = (p, v) => p.setTargetAtTime(v, ctx.currentTime, 0.06);
@@ -90,6 +78,7 @@ export function createAudio() {
       if (ctx) { music.gain.value = m * 0.5; sfx.gain.value = s; }
     },
     setPlaying(v) { playing = v; },
+    setTrack(name) { if (name !== track) { track = name; step = 0; } },
     // continuous layers, driven once per frame
     ambience({ speed = 0, turn = 0, rail = false, danger = 0 }) {
       if (!ctx) return;
