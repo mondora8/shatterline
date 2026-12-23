@@ -6,6 +6,8 @@ export function createInput(onMenu) {
   const state = { device: matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys' };
 
   addEventListener('keydown', e => {
+    // typing in a text box is just typing; Escape still backs out
+    if (e.target?.type === 'text') { if (e.code === 'Escape') onMenu('back', e.code); return; }
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Enter', 'NumpadEnter'].includes(e.code)) e.preventDefault();
     state.device = 'keys';
     keys.add(e.code); latched.add(e.code);

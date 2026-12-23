@@ -9,7 +9,7 @@ import { TRACKS } from './music.js';
 import { createInput } from './input.js';
 import { createBot, ROSTER, LEVELS } from './bot.js';
 import { createBananas } from './banana.js';
-import { createMatch } from './net.js';
+import { createMatch, cleanCode, CODE_LENGTH } from './net.js';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -63,6 +63,9 @@ players.slice(1).forEach(p => p.model.setVisible(false));
 // kind: 'solo' time trial, 'versus' split screen, 'bots' against four AI riders, 'online' against a matched player
 let kind = 'solo', ending = false, standingsAge = 0;
 let match = null, alone = false, host = false, heard = 0, sent = 0;
+// private room (null for quick match), which race of this pairing it is, and who has asked to go
+let room = null, round = 0, meReady = false, theyReady = false;
+const send = m => match?.send({ ...m, round });
 const humans = () => (versus ? 2 : 1);
 const racers = () => (kind === 'bots' ? 5 : kind === 'online' ? (alone ? 1 : 2) : humans());
 const riders = () => players.slice(0, racers());
@@ -233,7 +236,7 @@ const netState = r => ({
 
 function handle(p, e) {
   if (p.bot) return handleBot(p, e);
-  if (kind === 'online' && SHOWN.includes(e.type)) match?.send({ t: 'ev', e, state: netState(p.sim) });
+  if (kind === 'online' && SHOWN.includes(e.type)) send({ t: 'ev', e, state: netState(p.sim) });
   const r = p.sim, m = p.model;
   m.event(e, r);
   const x = centerX(r.s) + r.d, z = -r.s;
@@ -262,7 +265,7 @@ function handle(p, e) {
     case 'respawn': snapshot(p); p.camD = r.d; p.camY = 2.7; break;
     case 'finish':
       audio.play('finish');
-      if (kind === 'online') match?.send({ t: 'state', state: netState(r) });
+      if (kind === 'online') send({ t: 'state', state: netState(r) });
       if (kind === 'bots' || kind === 'online') {
         const place = standings().indexOf(p) + 1;
         ending = true; endTimer = 2.0;
@@ -313,10 +316,10 @@ const bananas = createBananas(scene, {
     if (type === 'pickup' && human) { audio.play('pickup'); toast(p, `BANANA<small>press ${throwKey(p)} to throw</small>`, 1.1, 'gold'); }
     else if (type === 'toss') {
       if (human) audio.play('toss');
-      if (info.target.remote) match?.send({ t: 'banana', whack: info.whack });
+      if (info.target.remote) send({ t: 'banana', whack: info.whack });
       else if (!info.target.bot) toast(info.target, 'INCOMING<small>jump to dodge</small>', 0.8, 'red');
-    } else if (type === 'peel') { if (human) audio.play('toss'); if (kind === 'online') match?.send({ t: 'peel', ...info }); }
-    else if (type === 'gone') { if (kind === 'online') match?.send({ t: 'gone', id: info.id }); }
+    } else if (type === 'peel') { if (human) audio.play('toss'); if (kind === 'online') send({ t: 'peel', ...info }); }
+    else if (type === 'gone') { if (kind === 'online') send({ t: 'gone', id: info.id }); }
     else if (type === 'slip') {
       if (human) { audio.play('slip'); p.shake = 0.45; toast(p, 'SLIPPED', 1, 'gold'); }
       else if (nearPlayer(p)) { audio.play('slip'); toast(players[0], `${p.bot.name} SLIPPED`, 0.9, 'lime'); }
@@ -358,8 +361,20 @@ let lastBanana = 0, peelCount = 0;
 function onNet(m) {
   const p = players[1], me = players[0];
   heard = performance.now();
-  if (m.t === 'start') { if (mode === 'lobby' && !host) beginOnline(); return; }
-  if (kind !== 'online' || mode === 'lobby' || !p.remote) return;
+  if (m.t === 'ready') { theyReady = true; maybeStart(); return; }
+  if (m.t === 'again') {
+    theyReady = true;
+    if (!meReady) toast(me, 'REMATCH?<small>your friend wants another go</small>', 2.4, 'cy');
+    if (!meReady && mode === 'results') $('rAgain').textContent = 'ACCEPT REMATCH';
+    maybeStart();
+    return;
+  }
+  if (m.t === 'start') {
+    if (!host && meReady && (mode === 'lobby' || mode === 'results') && Number.isInteger(m.round)) { round = m.round; beginOnline(); }
+    return;
+  }
+  // anything left over from the race before is ignored
+  if (kind !== 'online' || mode === 'lobby' || !p.remote || m.round !== round) return;
   if (m.t === 'state') applyState(p, m.state);
   else if (m.t === 'ev') {
     applyState(p, m.state);
@@ -377,41 +392,80 @@ function onNet(m) {
   } else if (m.t === 'gone') bananas.removePeel(String(m.id));
 }
 
+// the host starts a race once both riders are ready for it
+function maybeStart() {
+  if (!host || !match || !meReady || !theyReady || (mode !== 'lobby' && mode !== 'results')) return;
+  const mine = match, next = round + 1;
+  meReady = theyReady = false;
+  match.send({ t: 'start', round: next });
+  setTimeout(() => { if (match === mine && (mode === 'lobby' || mode === 'results')) { round = next; beginOnline(); } }, 90);
+}
+// nobody is sent down the hill while their game is in the background
+function readyUp() {
+  if (!match || meReady || mode !== 'lobby' || document.hidden || !match.linked) return;
+  meReady = true;
+  if (host) maybeStart(); else match.send({ t: 'ready' });
+}
+
 function rivalLeft() {
   match?.close(); match = null;
-  if (mode === 'lobby') return openLobby();
+  if (mode === 'lobby') {
+    if (!room) return openLobby(null);
+    $('lobbyMsg').textContent = 'Your friend disconnected.'; $('lobbyCode').textContent = ''; $('lRetry').hidden = false;
+    return;
+  }
   if (kind !== 'online' || alone) return;
   alone = true;
   players[1].model.setVisible(false); rivalTag.visible = false;
   toast(players[0], 'RIVAL LEFT<small>finish the run</small>', 2.4, 'cy');
+  $('rAgain').textContent = room ? 'NEW ROOM' : 'NEW MATCH';
   if (mode === 'results') renderOnlineResults();
 }
 
-function openLobby() {
-  match?.close();
-  kind = 'online'; versus = false; mode = 'lobby'; alone = false; host = false;
+function openOnlineMenu() {
+  match?.close(); match = null;
+  kind = 'online'; versus = false; mode = 'lobby'; alone = false;
   audio.setPlaying(false); audio.ambience({}); $('count').textContent = '';
   resetRace();
-  $('lobbyMsg').textContent = 'Looking for another rider…';
+  show('online');
+}
+
+function openLobby(wanted) {
+  match?.close();
+  room = wanted;
+  kind = 'online'; versus = false; mode = 'lobby'; alone = false; host = false; round = 0; meReady = theyReady = false;
+  audio.setPlaying(false); audio.ambience({}); $('count').textContent = '';
+  resetRace();
+  $('lobbyCode').textContent = '';
+  $('lobbyMsg').textContent = !room ? 'Looking for another rider…' : room.host ? 'Opening a room…' : `Joining room ${room.code}…`;
+  $('lobbyNote').textContent = !room ? 'You race the next player who searches.' : room.host ? 'Send your friend this code. The race starts when they join.' : '';
+  $('lRetry').hidden = true;
   show('lobby');
   match = createMatch({
+    room,
+    onCode(code) { $('lobbyCode').textContent = code; $('lobbyMsg').textContent = 'Waiting for your friend…'; },
     onMatched(isHost) {
       host = isHost; heard = performance.now();
       $('lobbyMsg').textContent = 'Rider found. Get ready…';
-      if (!isHost) return;
-      const mine = match;
-      setTimeout(() => {
-        if (match !== mine || mode !== 'lobby') return;
-        match.send({ t: 'start' });
-        setTimeout(() => { if (match === mine && mode === 'lobby') beginOnline(); }, 90);
-      }, 400);
+      // the link is only usable once this callback has returned
+      setTimeout(readyUp, 400);
     },
     onMessage: onNet,
     onLeft: rivalLeft,
-    onError(why) { match = null; if (mode === 'lobby') $('lobbyMsg').textContent = why; },
+    onError(why) { match = null; if (mode === 'lobby') { $('lobbyMsg').textContent = why; $('lobbyCode').textContent = ''; $('lobbyNote').textContent = ''; $('lRetry').hidden = false; } },
   });
 }
-function beginOnline() { peelCount = 0; heard = performance.now(); begin(); }
+function beginOnline() { peelCount = 0; heard = performance.now(); meReady = theyReady = false; begin(); }
+
+function onlineAgain() {
+  if (!room) return openLobby(null);
+  if (alone || !match) return openOnlineMenu();
+  if (meReady) return;
+  meReady = true;
+  $('rAgain').textContent = 'WAITING FOR FRIEND…';
+  send({ t: 'again' });
+  maybeStart();
+}
 
 // ---------------------------------------------------------------- layout
 let W = 0, H = 0, PR = 1;
@@ -559,7 +613,7 @@ function tick(dt) {
   }
   if (kind === 'online' && !alone && match && mode !== 'lobby') {
     sent += dt;
-    if (sent >= 0.05) { sent = 0; match.send({ t: 'state', state: netState(players[0].sim) }); }
+    if (sent >= 0.05) { sent = 0; send({ t: 'state', state: netState(players[0].sim) }); }
     // a rival whose game has stopped talking is as good as gone
     if (performance.now() - heard > 8000) rivalLeft();
   }
@@ -665,7 +719,7 @@ function toTitle() {
 function start(k, skipHowto) {
   kind = k; versus = k === 'versus';
   if (!save.seen && !skipHowto) { openHowto(true); return; }
-  if (k === 'online') return openLobby();
+  if (k === 'online') return openOnlineMenu();
   match?.close(); match = null;
   begin();
 }
@@ -677,7 +731,7 @@ function begin() {
   buildHud();
   $('touch').className = `${versus ? 'versus' : ''} ${kind === 'solo' ? 'nobanana' : ''}`;
   $('pRestart').hidden = kind === 'online';
-  $('rAgain').textContent = kind === 'online' ? 'NEW MATCH' : 'RIDE AGAIN';
+  $('rAgain').textContent = kind !== 'online' ? 'RIDE AGAIN' : room ? 'REMATCH' : 'NEW MATCH';
   input.clear();
   show(null);
   checkRotate();
@@ -744,6 +798,7 @@ function showResults() {
     save.hinted = true; persist();
     ending = false; standingsAge = 0;
     renderOnlineResults();
+    if (room && theyReady && !alone) $('rAgain').textContent = 'ACCEPT REMATCH';
     lockUntil = performance.now() + 700;
     show('results');
     return;
@@ -798,7 +853,8 @@ function onMenu(nav, source) {
   else if (nav === 'back' || (nav === 'pause' && screen === 'pause')) {
     if (screen === 'pause') resume();
     else if (screen === 'settings') closeSettings();
-    else if (screen === 'howto' || screen === 'diff' || screen === 'lobby') toTitle();
+    else if (screen === 'howto' || screen === 'diff' || screen === 'online') toTitle();
+    else if (screen === 'lobby' || screen === 'join') openOnlineMenu();
     else if (screen === 'results') toTitle();
   }
 }
@@ -812,8 +868,22 @@ for (const level of Object.keys(LEVELS)) click(`d-${level}`, () => { save.level 
 click('dBack', toTitle);
 click('bVersus', () => start('online'));
 click('bSplit', () => start('versus'));
-click('lCancel', toTitle);
-click('lRetry', openLobby);
+click('oQuick', () => openLobby(null));
+click('oCreate', () => openLobby({ host: true }));
+click('oJoin', () => { $('joinCode').value = ''; $('joinMsg').textContent = ''; show('join'); });
+click('oBack', toTitle);
+const joinTyped = () => {
+  const code = cleanCode($('joinCode').value);
+  if (code.length < CODE_LENGTH) { $('joinMsg').textContent = `The code has ${CODE_LENGTH} characters.`; return; }
+  openLobby({ code });
+};
+click('jGo', joinTyped);
+click('jBack', openOnlineMenu);
+$('joinCode').addEventListener('input', e => { e.target.value = cleanCode(e.target.value); $('joinMsg').textContent = ''; });
+$('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); audio.init(); joinTyped(); } });
+click('lCancel', openOnlineMenu);
+click('lRetry', () => openLobby(room));
+document.addEventListener('visibilitychange', readyUp);
 click('bHow', () => openHowto(false));
 click('bSettings', openSettings);
 click('bFull', () => { const d = document.documentElement; (document.fullscreenElement ? document.exitFullscreen() : d.requestFullscreen?.())?.catch?.(() => {}); });
@@ -829,7 +899,7 @@ click('pCheck', () => {
 click('pRestart', () => start(kind, true));
 click('pSettings', openSettings);
 click('pQuit', toTitle);
-click('rAgain', () => start(kind, true));
+click('rAgain', () => (kind === 'online' ? onlineAgain() : start(kind, true)));
 click('rTitle', toTitle);
 click('setBack', closeSettings);
 click('setTrack', () => {

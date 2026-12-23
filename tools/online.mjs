@@ -22,15 +22,15 @@ const open = async name => {
 const state = p => p.evaluate(`(()=>{const g=${G},a=g.players[0].sim,r=g.players[1].sim;return {mode:g.mode,me:[Math.round(a.s),+a.d.toFixed(1),+a.slip.toFixed(1),g.bananas.ammo(g.players[0])],rival:[Math.round(r.s),+r.d.toFixed(1),+r.slip.toFixed(1)]}})()`);
 const wait = (p, expr) => p.waitForFunction(expr, null, { timeout: 40000, polling: 100 });
 const A = await open('A'), B = await open('B');
-await A.locator('#bVersus').click(); await A.waitForTimeout(1500);
+await A.locator('#bVersus').click(); await A.locator('#oQuick').click(); await A.waitForTimeout(1500);
 console.log('A alone:', await A.locator('#lobbyMsg').innerText());
-await B.locator('#bVersus').click();
+await B.locator('#bVersus').click(); await B.locator('#oQuick').click();
 await Promise.all([wait(A, `${G}.mode==='race'`), wait(B, `${G}.mode==='race'`)]);
 console.log('matched. A', JSON.stringify(await state(A)), '\n         B', JSON.stringify(await state(B)));
 await A.waitForTimeout(700);
 console.log('riding. A', JSON.stringify(await state(A)), '\n        B', JSON.stringify(await state(B)));
 // A third player must not be dropped into the running race
-const C = await open('C'); await C.locator('#bVersus').click(); await C.waitForTimeout(6000);
+const C = await open('C'); await C.locator('#bVersus').click(); await C.locator('#oQuick').click(); await C.waitForTimeout(6000);
 console.log('C while A and B race:', await C.evaluate(`${G}.mode`), '|', await C.locator('#lobbyMsg').innerText());
 await C.locator('#lCancel').click();
 // give A a banana and have them throw it at B, side by side
@@ -60,5 +60,30 @@ await Promise.all([wait(A, `${G}.mode==='race'`), wait(B, `${G}.mode==='race'`)]
 console.log('rematched');
 await B.close(); await A.waitForTimeout(11000);
 console.log('after B left:', JSON.stringify(await state(A)), '|', await A.evaluate(`document.querySelector('.place').textContent`));
+
+// ---- private room: wrong code, right code, a third rider, then a rematch
+const H = await open('H'), J = await open('J'), K = await open('K');
+for (const p of [H, J, K]) { await p.locator('#bVersus').click(); }
+await H.locator('#oCreate').click(); await wait(H, `document.getElementById('lobbyCode').textContent.length===5`);
+const code = await H.locator('#lobbyCode').innerText();
+await H.screenshot({ path: `${out}/room-host.png` });
+await J.locator('#oJoin').click(); await J.locator('#joinCode').pressSequentially(code === 'WASDW' ? 'QQQQQ' : 'wasdw');
+console.log('typed with WASD:', await J.locator('#joinCode').inputValue());
+await J.screenshot({ path: `${out}/room-join.png` });
+await J.locator('#jGo').click(); await wait(J, `!document.getElementById('lobbyMsg').textContent.startsWith('Joining')`);
+console.log('wrong code:', await J.locator('#lobbyMsg').innerText());
+await J.locator('#lCancel').click(); await J.locator('#oJoin').click(); await J.locator('#joinCode').fill(code.toLowerCase()); await J.locator('#joinCode').press('Enter');
+await Promise.all([wait(H, `${G}.mode==='race'`), wait(J, `${G}.mode==='race'`)]);
+console.log('room race started');
+await K.locator('#oJoin').click(); await K.locator('#joinCode').fill(code); await K.locator('#jGo').click(); await K.waitForTimeout(3000);
+console.log('third rider:', await K.locator('#lobbyMsg').innerText());
+await land(H); await wait(H, `${G}.mode==='results'`); await H.locator('#rAgain').click();
+console.log('H button:', await H.locator('#rAgain').innerText(), '| H still', await H.evaluate(`${G}.mode`));
+await J.waitForTimeout(800); await land(J); await wait(J, `${G}.mode==='results'`);
+console.log('J button:', await J.locator('#rAgain').innerText());
+await J.waitForTimeout(900); await J.locator('#rAgain').click();
+await Promise.all([wait(H, `${G}.mode==='race'`), wait(J, `${G}.mode==='race'`)]);
+await H.waitForTimeout(1500);
+console.log('rematch H', JSON.stringify(await state(H)), 'J', JSON.stringify(await state(J)), 'rival finished?', await H.evaluate(`${G}.players[1].sim.finished`));
 console.log(errors.join('\n') || 'no errors');
 await b.close();
