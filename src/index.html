@@ -89,9 +89,27 @@ h1+div{white-space:nowrap}
 #touch .l{left:max(16px,env(safe-area-inset-left))}
 #touch .r{right:max(16px,env(safe-area-inset-right))}
 #touch [data-t]{pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center;width:min(19vh,84px);height:min(19vh,84px);border-radius:50%;border:2px solid rgba(160,220,255,.5);background:rgba(14,22,64,.45);font:700 13px var(--font);letter-spacing:.06em}
-#touch [data-t$=left],#touch [data-t$=right]{font-size:28px;width:min(23vh,100px);height:min(23vh,100px)}
 #touch [data-t$=jump]{width:min(25vh,108px);height:min(25vh,108px);border-color:var(--cy);font-size:16px}
 #touch [data-t].on{background:rgba(61,242,255,.45)}
+#touch .l{bottom:max(30px,calc(env(safe-area-inset-bottom) + 24px))}
+/* analog stick: the padding around it also catches the thumb, for an easy grab */
+.stick{--size:clamp(108px,36vh,150px);pointer-events:auto;touch-action:none;padding:12px;margin:-12px 0 0 -12px;border-radius:50%;cursor:grab}
+.stick .base{position:relative;width:var(--size);height:var(--size);border-radius:50%;
+  background:radial-gradient(circle at 50% 36%,rgba(96,128,210,.34),rgba(16,24,70,.46) 58%,rgba(6,10,36,.6) 72%,rgba(120,190,255,.22) 76%,rgba(10,16,52,.5) 100%);
+  border:2px solid rgba(160,220,255,.45);box-shadow:0 8px 20px rgba(0,0,0,.42),inset 0 5px 16px rgba(0,0,0,.55),inset 0 -2px 6px rgba(150,220,255,.28)}
+.stick .base::before,.stick .base::after{content:'';position:absolute;top:50%;margin-top:-7px;border:7px solid transparent;opacity:.55}
+.stick .base::before{left:4px;border-right-color:var(--cy)}
+.stick .base::after{right:4px;border-left-color:var(--cy)}
+.stick .thumb{position:absolute;z-index:1;left:26%;top:26%;width:48%;height:48%;border-radius:50%;
+  background:radial-gradient(circle at 36% 28%,rgba(236,250,255,.95),rgba(110,190,245,.82) 30%,rgba(48,72,170,.86) 68%,rgba(18,26,82,.92));
+  border:1px solid rgba(200,240,255,.7);box-shadow:0 9px 14px rgba(0,0,0,.5),inset 0 -5px 9px rgba(0,0,30,.5),inset 0 3px 5px rgba(255,255,255,.4);
+  transition:transform .12s cubic-bezier(.2,.9,.3,1.3),box-shadow .12s;will-change:transform}
+.stick .thumb::after{content:'';position:absolute;inset:26%;border-radius:50%;background:radial-gradient(circle at 50% 70%,rgba(160,220,255,.35),rgba(6,12,50,.45));box-shadow:inset 0 2px 5px rgba(0,0,20,.6)}
+.stick.on{cursor:grabbing}
+.stick.on .thumb{transition:none;box-shadow:0 5px 10px rgba(0,0,0,.5),0 0 18px var(--cy),inset 0 -5px 9px rgba(0,0,30,.5),inset 0 3px 5px rgba(255,255,255,.4)}
+#touch.versus .stick{--size:clamp(84px,27vh,min(112px,14vw))}
+/* without a touchscreen only the stick is shown, for the mouse */
+#touch.desk .zone.r,#touch.desk .p2z{display:none}
 #touch .col{display:flex;flex-direction:column;gap:10px}
 #touch .p2z{display:none}
 #touch.versus .p2z{display:flex}
@@ -111,9 +129,9 @@ h1+div{white-space:nowrap}
 <div id="count"></div>
 <button id="pauseBtn" hidden>PAUSE</button>
 <div id="touch" hidden>
-  <div class="zone l p1z"><div data-t="0:left">◀</div><div data-t="0:right">▶</div></div>
+  <div class="zone l p1z"><div class="stick" data-stick="0" role="slider" aria-label="Steering joystick" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0"><div class="base"><div class="thumb"></div></div></div></div>
   <div class="zone r p1z"><div data-t="0:toss">BANANA</div><div class="col"><div data-t="0:brake">BRAKE</div><div data-t="0:slam">SLAM</div></div><div data-t="0:jump">JUMP</div></div>
-  <div class="zone l p2z"><div data-t="1:left">◀</div><div data-t="1:right">▶</div></div>
+  <div class="zone l p2z"><div class="stick" data-stick="1" role="slider" aria-label="Steering joystick" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0"><div class="base"><div class="thumb"></div></div></div></div>
   <div class="zone r p2z"><div data-t="1:toss">BANANA</div><div class="col"><div data-t="1:brake">BRAKE</div><div data-t="1:slam">SLAM</div></div><div data-t="1:jump">JUMP</div></div>
 </div>
 
@@ -180,7 +198,7 @@ h1+div{white-space:nowrap}
       <b>ONE SCREEN</b><span>P1: A D, Space/W, Left Shift, S, E. P2: ← → ↑ ↓, Right Shift or Enter, and . to throw. One gamepad is P2</span>
     </div>
     <div class="keys fortouch">
-      <b>◀ ▶</b><span>Steer</span>
+      <b>STICK</b><span>Drag left or right to steer. Push further to turn harder</span>
       <b>JUMP</b><span>Hold to go higher</span>
       <b>SLAM</b><span>Dive in mid-air. Off a big drop it pays out speed</span>
       <b>BRAKE</b><span>Hold your line. The avalanche will not wait</span>

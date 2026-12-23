@@ -25,7 +25,8 @@ const snap = async (page, n) => { await page.waitForTimeout(500); await page.scr
   // real multi-touch on the steer and jump buttons
   const cdp = await ctx.newCDPSession(page);
   const centre = async sel => { const r = await page.locator(sel).boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
-  const right = { ...(await centre('[data-t="0:right"]')), id: 1 }, jump = { ...(await centre('[data-t="0:jump"]')), id: 2 };
+  const right = { ...(await centre('[data-stick="0"]')), id: 1 }, jump = { ...(await centre('[data-t="0:jump"]')), id: 2 };
+  right.x += 55; // press right of centre for full right steer
   const d0 = await page.evaluate(`${G}.players[0].sim.d`);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [right] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [right, jump] });
@@ -34,7 +35,7 @@ const snap = async (page, n) => { await page.waitForTimeout(500); await page.scr
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.tap('#pauseBtn'); await snap(page, 'p4-pause');
   await page.tap('#pSettings'); await snap(page, 'p5-settings');
-  await page.tap('#setBack'); await page.tap('#pQuit'); await page.tap('#bVersus');
+  await page.tap('#setBack'); await page.tap('#pQuit'); await page.tap('#bSplit');
   await page.evaluate(`${G}.advance(3)`); await snap(page, 'p6-versus'); await page.waitForTimeout(1500); await snap(page, 'p6b-versus'); console.log('p2cam', await page.evaluate(`JSON.stringify([${G}.mode, ${G}.players[1].cam.position.toArray(), ${G}.players[1].cam.quaternion.toArray(), ${G}.players[1].cam.fov])`));
   await page.setViewportSize({ width: 390, height: 844 }); await snap(page, 'p7-portrait');
   console.log('portrait mode', await page.evaluate(`${G}.mode`));

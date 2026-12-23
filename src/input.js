@@ -3,6 +3,8 @@ export function createInput(onMenu) {
   const keys = new Set(), latched = new Set();
   const touch = [{}, {}];
   let padPrev = [];
+  const sticks = [];
+  const releaseSticks = () => sticks.forEach(s => s.release());
   const state = { device: matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys' };
 
   addEventListener('keydown', e => {
@@ -19,7 +21,7 @@ export function createInput(onMenu) {
     if (nav) onMenu(nav, e.code);
   });
   addEventListener('keyup', e => keys.delete(e.code));
-  addEventListener('blur', () => { keys.clear(); latched.clear(); for (const t of touch) for (const k in t) t[k] = false; });
+  addEventListener('blur', () => { keys.clear(); latched.clear(); for (const t of touch) for (const k in t) t[k] = false; releaseSticks(); });
   addEventListener('pointerdown', e => { state.device = e.pointerType === 'touch' ? 'touch' : state.device; }, true);
 
   const pads = () => [...(navigator.getGamepads?.() || [])].filter(Boolean);
@@ -66,14 +68,52 @@ export function createInput(onMenu) {
       left = down('ArrowLeft'); right = down('ArrowRight'); jump = down('ArrowUp'); slam = down('ShiftRight', 'Enter', 'Slash'); brake = down('ArrowDown'); toss = down('Period', 'ControlRight');
     }
     const t = touch[player];
-    let steer = (right || t.right ? 1 : 0) - (left || t.left ? 1 : 0);
+    let steer = (right ? 1 : 0) - (left ? 1 : 0);
+    if (Math.abs(t.stick || 0) > Math.abs(steer)) steer = t.stick;
     if (pad && Math.abs(pad.steer) > Math.abs(steer)) steer = pad.steer;
     return { steer, jump: jump || !!t.jump || !!pad?.jump, slam: slam || !!t.slam || !!pad?.slam, brake: brake || !!t.brake || !!pad?.brake, toss: toss || !!t.toss || !!pad?.toss };
   };
   state.consume = () => { latched.clear(); for (const t of touch) if (t.tapJump) { t.tapJump = false; } };
-  state.clear = () => { keys.clear(); latched.clear(); };
+  state.clear = () => { keys.clear(); latched.clear(); releaseSticks(); };
+  state.release = releaseSticks;
+
+  // A virtual analog stick. It follows one finger (or the mouse) until that lets go, so
+  // other fingers stay free for the action buttons.
+  const DEAD = 0.1, FULL = 0.85; // fractions of the thumb's travel
+  function bindStick(el) {
+    const player = +el.dataset.stick, base = el.querySelector('.base'), thumb = el.querySelector('.thumb');
+    let id = null, cx = 0, cy = 0, reach = 1;
+    const set = (x, y) => {
+      thumb.style.transform = x || y ? `translate3d(${x * reach}px,${y * reach}px,0)` : '';
+      const push = Math.min(1, Math.max(0, (Math.abs(x) - DEAD) / (FULL - DEAD)));
+      touch[player].stick = Math.sign(x) * push;
+      el.setAttribute('aria-valuenow', touch[player].stick.toFixed(2));
+    };
+    const move = e => {
+      let x = (e.clientX - cx) / reach, y = (e.clientY - cy) / reach;
+      const far = Math.hypot(x, y);
+      if (far > 1) { x /= far; y /= far; }
+      set(x, y);
+    };
+    const release = () => { id = null; el.classList.remove('on'); set(0, 0); };
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      if (id !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      id = e.pointerId;
+      el.setPointerCapture?.(id);
+      const box = base.getBoundingClientRect();
+      cx = box.left + box.width / 2; cy = box.top + box.height / 2; reach = box.width * 0.36;
+      el.classList.add('on');
+      move(e);
+    });
+    el.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, e => { if (e.pointerId === id) release(); });
+    el.addEventListener('contextmenu', e => e.preventDefault());
+    sticks.push({ release });
+  }
 
   state.bindTouch = root => {
+    root.querySelectorAll('[data-stick]').forEach(bindStick);
     for (const el of root.querySelectorAll('[data-t]')) {
       const [p, key] = el.dataset.t.split(':');
       const set = v => { touch[+p][key] = v; el.classList.toggle('on', v); };

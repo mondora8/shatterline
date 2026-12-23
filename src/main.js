@@ -158,7 +158,7 @@ function hintFor(p) {
   const key = versus ? null : dev;
   const k = (keys, pad, touch) => key === 'pad' ? pad : key === 'touch' ? touch : keys;
   const two = (a, b) => (p.i ? b : a);
-  if (s < 66) return `Steer with <b>${versus ? two('A / D', '← / →') : k('A / D', 'the left stick', '◀ ▶')}</b>`;
+  if (s < 66) return `Steer with <b>${versus ? two('A / D', '← / →') : k('A / D', 'the left stick', 'the joystick')}</b>`;
   if (s > 100 && s < 160) return `<b>${versus ? two('SPACE', '↑') : k('SPACE', 'A', 'JUMP')}</b> to jump. Hold it to fly higher`;
   if (s > 172 && s < 228) return `<b>${versus ? two('S', '↓') : k('S', 'LT', 'BRAKE')}</b> brakes for tight lines, but the avalanche never does`;
   if (s > 618 && s < 650) return 'Jump onto the <b class="cy">light rail</b> to grind for speed';
@@ -698,11 +698,17 @@ function focus(i) {
   focusAt = (i + list.length) % list.length;
   list[focusAt].focus({ preventScroll: false });
 }
+// touch gets the stick and buttons; a mouse gets the stick alone (not in one-screen versus)
+function showControls() {
+  const touching = input.device === 'touch';
+  $('touch').hidden = !((mode === 'race' || mode === 'count') && (touching || !versus));
+  $('touch').classList.toggle('desk', !touching);
+}
 function show(name) {
   screen = name;
   for (const el of document.querySelectorAll('.screen')) el.hidden = el.id !== name;
   $('hud').hidden = ['title', 'howto', 'lobby'].includes(mode);
-  $('touch').hidden = !(input.device === 'touch' && (mode === 'race' || mode === 'count'));
+  showControls();
   $('pauseBtn').hidden = !(mode === 'race' || mode === 'count');
   if (name) focus(0);
   else document.activeElement?.blur?.();
@@ -749,6 +755,7 @@ function openHowto(starting) {
 function pause() {
   if (mode !== 'race' && mode !== 'count') return;
   back = mode; mode = 'paused';
+  input.release();
   if (kind !== 'online') { audio.ambience({}); audio.setPlaying(false); }
   show('pause');
 }
@@ -917,7 +924,7 @@ for (const el of document.querySelectorAll('.screen button')) el.addEventListene
 addEventListener('pointerdown', () => audio.init());
 addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-addEventListener('touchstart', () => { input.device = 'touch'; if (mode === 'race' || mode === 'count') $('touch').hidden = false; }, { passive: true });
+addEventListener('touchstart', () => { input.device = 'touch'; showControls(); }, { passive: true });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); pause(); });
 
 // test hook used by the automated playthrough
