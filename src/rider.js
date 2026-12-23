@@ -198,6 +198,8 @@ export function createRiderModel(scene, palette) {
           t.hipY = 0.71 + Math.sin(time * 9) * 0.012;
         }
       }
+      // skidding on a banana: the board whips side to side
+      if (r.slip > 0) { t.yaw += Math.sin(r.slip * 13) * 1.3; t.roll = Math.sin(r.slip * 17) * 0.4; }
       // landing compression spring
       landVel += (-landSpring * 190 - landVel * 17) * dt;
       landSpring += landVel * dt;

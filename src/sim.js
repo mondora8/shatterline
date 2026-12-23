@@ -29,7 +29,7 @@ function spawn(r) {
     grounded: true, rail: -1, air: 0, coyote: 0, jumpBuf: 0, holdT: 9,
     slamming: false, takeoff: c.s, peakY: -1e9, dead: false, deadT: 0, braking: false,
     aS: c.s - 40, aHold: 1.0, prevJump: true, prevSlam: true, padCool: -1, railCool: 0,
-    cause: '',
+    cause: '', slip: 0,
   });
 }
 
@@ -61,19 +61,23 @@ export function stepRider(r, input, ev, dt = STEP) {
     return;
   }
 
-  const jumpHit = input.jump && !r.prevJump;
+  // slipping on a banana: no jumping or braking, loose steering, speed bleeds off
+  if (r.slip > 0) r.slip -= dt;
+  const slipping = r.slip > 0;
+  const jumpHit = input.jump && !r.prevJump && !slipping;
   const slamHit = input.slam && !r.prevSlam;
   r.prevJump = input.jump; r.prevSlam = input.slam;
   if (jumpHit) r.jumpBuf = 0.13;
   const onRail = r.rail >= 0;
-  r.braking = input.brake && r.grounded && !onRail;
+  r.braking = input.brake && r.grounded && !onRail && !slipping;
 
   // ---- forward speed
   let target = CRUISE + r.boost;
   if (r.braking) target = 17;
   if (onRail) target += 8;
+  if (slipping) target = 23;
   const up = onRail ? 22 : r.grounded ? 13 : 3;
-  const down = r.braking ? 27 : r.grounded ? 7 : 2;
+  const down = r.braking || slipping ? 27 : r.grounded ? 7 : 2;
   if (r.vs < target) r.vs = Math.min(target, r.vs + up * dt);
   else r.vs = Math.max(target, r.vs - down * dt);
   if (!onRail) r.boost = Math.max(0, r.boost - 3.2 * dt);
@@ -84,7 +88,7 @@ export function stepRider(r, input, ev, dt = STEP) {
   const maxLat = r.braking ? 15 : 12.5;
   const steer = Math.max(-1, Math.min(1, input.steer || 0));
   const acc = (r.grounded ? (r.braking ? 95 : 72) : 40) * dt;
-  const want = steer * maxLat;
+  const want = slipping ? steer * maxLat * 0.35 + Math.sin(r.time * 9) * 2.5 : steer * maxLat;
   r.vd += Math.max(-acc, Math.min(acc, want - r.vd));
 
   const prevS = r.s, prevY = r.y;

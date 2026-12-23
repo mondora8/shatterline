@@ -6,11 +6,19 @@ import { groundY, halfWidth } from './course.js';
 
 // lapse = chance per second of freezing on the current input (how humans crash)
 export const ROSTER = [
-  { name: 'VOLT', lapse: 0.04, lapseTime: 0.26, think: 0.1, lane: 0 },
-  { name: 'EMBER', lapse: 0.09, lapseTime: 0.3, think: 0.11, lane: -2 },
-  { name: 'MOSS', lapse: 0.15, lapseTime: 0.34, think: 0.11, lane: 2 },
-  { name: 'PIP', lapse: 0.23, lapseTime: 0.38, think: 0.12, lane: 0.8 },
+  { name: 'VOLT', lane: 0 },
+  { name: 'EMBER', lane: -2 },
+  { name: 'MOSS', lane: 2 },
+  { name: 'PIP', lane: 0.8 },
 ];
+
+// per difficulty, per rider: how often they freeze up, for how long, how often they rethink,
+// and how long they sit on a banana before throwing it
+export const LEVELS = {
+  easy: { label: 'EASY', lapse: [0.3, 0.38, 0.46, 0.55], lapseTime: 0.44, think: 0.13, aim: [2.5, 6] },
+  hard: { label: 'HARD', lapse: [0.04, 0.09, 0.15, 0.23], lapseTime: 0.32, think: 0.11, aim: [1, 3] },
+  veryhard: { label: 'VERY HARD', lapse: [0, 0, 0.01, 0.02], lapseTime: 0.24, think: 0.08, aim: [0.3, 1.1] },
+};
 
 const act = (steer, jump = false, slam = false, brake = false) => ({ steer, jump, slam, brake });
 const ACTIONS = [act(0), act(-1), act(1), act(0, true), act(-1, true), act(1, true), act(0, false, true), act(0, false, false, true)];
@@ -59,12 +67,15 @@ function random(seed) {
   };
 }
 
-export function createBot(index, seed) {
-  const who = ROSTER[index], rnd = random(seed * 31 + index + 1);
+export function createBot(index, seed, level = 'hard') {
+  const lv = LEVELS[level];
+  const who = { ...ROSTER[index], lapse: lv.lapse[index], lapseTime: lv.lapseTime, think: lv.think };
+  const rnd = random(seed * 31 + index + 1);
   let wait = index * 0.023, frozen = 0, input = ACTIONS[0], crashes = 0, lastCp = 0, wasDead = false;
   let lane = who.lane;
   return {
     name: who.name,
+    aimDelay: () => lv.aim[0] + rnd() * (lv.aim[1] - lv.aim[0]),
     // call once per physics step, before stepping the bot's rider
     drive(r) {
       if (r.dead || r.finished) {

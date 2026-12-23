@@ -1,11 +1,11 @@
 // Races the AI riders headless: finish times, crashes and planning cost.
 import { createRider, stepRider } from '../src/sim.js';
 import { createBot, ROSTER } from '../src/bot.js';
-const seeds = +process.argv[2] || 5;
+const seeds = +process.argv[2] || 5, level = process.argv[3] || 'hard';
 for (let k = 0; k < ROSTER.length; k++) {
   const rows = []; let cpu = 0, sim = 0;
   for (let seed = 1; seed <= seeds; seed++) {
-    const bot = createBot(k, seed), r = createRider(); r.d = [-3, 3, -5.5, 5.5][k];
+    const bot = createBot(k, seed, level), r = createRider(); r.d = [-3, 3, -5.5, 5.5][k];
     const causes = [];
     const t0 = performance.now();
     while (!r.finished && r.time < 240) { const ev = []; stepRider(r, bot.drive(r), ev); for (const e of ev) if (e.type === 'shatter') causes.push(Math.round(r.s)); }

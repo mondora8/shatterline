@@ -107,6 +107,9 @@ export function createAudio() {
           for (let i = 0; i < 9; i++) voice(t + Math.random() * 0.25, 'triangle', 1500 + Math.random() * 3500, 0.12 + Math.random() * 0.2, 0.09);
           break;
         case 'finish': [72, 76, 79, 84, 88].forEach((n, i) => { voice(t + i * 0.11, 'square', hz(n), 0.45, 0.1, sfx, 0, 3000); voice(t + i * 0.11, 'triangle', hz(n - 12), 0.6, 0.2); }); break;
+        case 'pickup': voice(t, 'triangle', 784, 0.1, 0.2); voice(t + 0.07, 'triangle', 1175, 0.16, 0.2); break;
+        case 'toss': burst(t, 'bandpass', 900, 0.2, 0.3, sfx, 2800); break;
+        case 'slip': voice(t, 'sine', 900, 0.45, 0.3, sfx, 140); burst(t, 'highpass', 1800, 0.3, 0.25); break;
         case 'count': voice(t, 'square', 440, 0.18, 0.13, sfx, 0, 2000); break;
         case 'go': voice(t, 'square', 880, 0.45, 0.16, sfx, 0, 3000); break;
         case 'ui': voice(t, 'triangle', 660, 0.07, 0.16); break;

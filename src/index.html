@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Shatterline</title>
-<meta name="claude:search" content="Shatterline is a hard 3D snowboard racing game: one run down a neon glacier canyon where a single hit shatters you while an avalanche chases. Jump chasms, grind light rails, air-slam off cliffs, race for a personal best or play two-player split screen. Low-poly neon arcade style, keyboard, gamepad or touch.">
+<meta name="claude:search" content="Shatterline is a hard 3D snowboard racing game: one run down a neon glacier canyon where a single hit shatters you while an avalanche chases. Jump chasms, grind light rails, air-slam off cliffs, race for a personal best or play online against another player or two-player split screen, and throw bananas at rivals. Low-poly neon arcade style, keyboard, gamepad or touch.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="preconnect" href="https://fonts.gstatic.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;0,700;1,700&display=swap" rel="stylesheet">
@@ -52,6 +52,8 @@ input:focus{outline:2px solid var(--cy);outline-offset:4px}
 h1+div{white-space:nowrap}
 .mid{text-align:center}
 .place{font:italic 700 clamp(15px,3.6vh,26px)/1.3 var(--font);color:#ffd23d}
+.ban{color:#ffe135;font-weight:700;font-size:1.25em}
+@media (max-height:460px){#title .menu{gap:4px}#title .menu button{padding:6px 20px;font-size:13px}#bestline{margin:1vh 0}}
 .rival{position:absolute;top:-2px;width:9px;height:9px;margin-left:-4px;border-radius:50%}
 .standings{list-style:none;width:min(430px,92vw)}
 .standings li{display:grid;grid-template-columns:3em 1fr auto 3.2em;gap:10px;align-items:baseline;padding:min(9px,1.4vh) 14px;margin-bottom:4px;background:rgba(20,28,74,.78);font-size:clamp(14px,3vh,19px);letter-spacing:.06em}
@@ -77,7 +79,7 @@ h1+div{white-space:nowrap}
 .dot{position:absolute;top:-4px;width:13px;height:13px;margin-left:-6px;background:var(--cy);transform:rotate(45deg);box-shadow:0 0 10px var(--cy)}
 .p2 .dot{background:var(--mg);box-shadow:0 0 10px var(--mg)}
 #count{position:fixed;inset:0;z-index:12;display:flex;align-items:center;justify-content:center;font:italic 700 clamp(70px,24vh,180px)/1 var(--font);text-shadow:5px 4px 0 var(--mg),0 0 30px var(--cy);pointer-events:none}
-#pauseBtn{position:fixed;z-index:15;right:14px;top:calc(max(10px,env(safe-area-inset-top)) + 50px);padding:8px 16px;font-size:12px;opacity:.6;clip-path:none;border:0;text-align:center}
+#pauseBtn{position:fixed;z-index:15;right:14px;top:calc(max(10px,env(safe-area-inset-top)) + 74px);padding:8px 16px;font-size:12px;opacity:.6;clip-path:none;border:0;text-align:center}
 #pauseBtn:hover,#pauseBtn:focus{transform:none}
 #touch{position:fixed;inset:0;z-index:10;pointer-events:none}
 #touch .zone{position:absolute;bottom:max(46px,calc(env(safe-area-inset-bottom) + 38px));display:flex;gap:10px;align-items:flex-end}
@@ -90,6 +92,7 @@ h1+div{white-space:nowrap}
 #touch .col{display:flex;flex-direction:column;gap:10px}
 #touch .p2z{display:none}
 #touch.versus .p2z{display:flex}
+#touch.nobanana [data-t$=toss]{display:none}
 #touch.versus [data-t]{width:min(14vh,8vw,60px)!important;height:min(14vh,8vw,60px)!important;font-size:10px}
 #touch.versus .p1z.r{right:calc(50% + 10px)}
 #touch.versus .p2z.l{left:calc(50% + 10px)}
@@ -106,9 +109,9 @@ h1+div{white-space:nowrap}
 <button id="pauseBtn" hidden>PAUSE</button>
 <div id="touch" hidden>
   <div class="zone l p1z"><div data-t="0:left">◀</div><div data-t="0:right">▶</div></div>
-  <div class="zone r p1z"><div class="col"><div data-t="0:brake">BRAKE</div><div data-t="0:slam">SLAM</div></div><div data-t="0:jump">JUMP</div></div>
+  <div class="zone r p1z"><div data-t="0:toss">BANANA</div><div class="col"><div data-t="0:brake">BRAKE</div><div data-t="0:slam">SLAM</div></div><div data-t="0:jump">JUMP</div></div>
   <div class="zone l p2z"><div data-t="1:left">◀</div><div data-t="1:right">▶</div></div>
-  <div class="zone r p2z"><div class="col"><div data-t="1:brake">BRAKE</div><div data-t="1:slam">SLAM</div></div><div data-t="1:jump">JUMP</div></div>
+  <div class="zone r p2z"><div data-t="1:toss">BANANA</div><div class="col"><div data-t="1:brake">BRAKE</div><div data-t="1:slam">SLAM</div></div><div data-t="1:jump">JUMP</div></div>
 </div>
 
 <section class="screen" id="title">
@@ -117,11 +120,29 @@ h1+div{white-space:nowrap}
   <div class="menu">
     <button id="bSolo">TIME TRIAL</button>
     <button id="bBots">RACE · VS 4 BOTS</button>
-    <button id="bVersus">VERSUS · 2 PLAYERS</button>
+    <button id="bVersus">VERSUS · ONLINE</button>
+    <button id="bSplit">2 PLAYERS · ONE SCREEN</button>
     <button id="bHow">CONTROLS</button>
     <button id="bSettings">SETTINGS</button>
     <button id="bFull">FULLSCREEN</button>
   </div>
+</section>
+
+<section class="screen dim" id="diff" hidden>
+  <h2>HOW GOOD ARE THEY?</h2>
+  <div class="menu">
+    <button id="d-easy">EASY</button>
+    <button id="d-hard">HARD</button>
+    <button id="d-veryhard">VERY HARD</button>
+    <button id="dBack">BACK</button>
+  </div>
+</section>
+
+<section class="screen dim" id="lobby" hidden>
+  <h2>ONLINE VERSUS</h2>
+  <p class="tip" id="lobbyMsg"></p>
+  <p class="tip">You race the next player who opens this screen. The two browsers connect directly,<br>so your rival's device can see your network (IP) address.</p>
+  <div class="row"><button id="lRetry">SEARCH AGAIN</button><button id="lCancel">CANCEL</button></div>
 </section>
 
 <section class="screen dim" id="howto" hidden>
@@ -133,13 +154,15 @@ h1+div{white-space:nowrap}
       <b>SHIFT · Ⓧ Ⓑ RT</b><span>Air-slam. Off a big drop it pays out speed</span>
       <b>S · ↓ · LT</b><span>Brake to hold your line</span>
       <b>ESC · P · START</b><span>Pause</span>
-      <b>VERSUS</b><span>P1: A D, Space/W, Left Shift, S. P2: ← → ↑ ↓, Right Shift or Enter. With one gamepad, it is P2</span>
+      <b>E · Ⓨ</b><span>Banana: smacks a rider beside you, flies at one ahead, or drops behind</span>
+      <b>ONE SCREEN</b><span>P1: A D, Space/W, Left Shift, S, E. P2: ← → ↑ ↓, Right Shift or Enter, and . to throw. One gamepad is P2</span>
     </div>
     <div class="keys fortouch">
       <b>◀ ▶</b><span>Steer</span>
       <b>JUMP</b><span>Hold to go higher</span>
       <b>SLAM</b><span>Dive in mid-air. Off a big drop it pays out speed</span>
       <b>BRAKE</b><span>Hold your line. The avalanche will not wait</span>
+      <b>BANANA</b><span>Smack or throw at rivals, or drop it behind you</span>
     </div>
     <p class="tip">One hit shatters you and sends you to the last green gate.<br>Jump the orange chasms, grind the blue rails, and never let the avalanche reach you.</p>
     <div class="row"><button id="howtoGo">DROP IN</button></div>

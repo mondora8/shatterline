@@ -29,7 +29,7 @@ export function createInput(onMenu) {
     if (b(14)) steer = -1;
     if (b(15)) steer = 1;
     return {
-      steer, jump: b(0), slam: b(1) || b(2) || b(5) || b(7), brake: b(6) || b(4) || b(13) || ay > 0.7,
+      steer, jump: b(0), toss: b(3), slam: b(1) || b(2) || b(5) || b(7), brake: b(6) || b(4) || b(13) || ay > 0.7,
       up: b(12) || ay < -0.6, down: b(13) || ay > 0.6, left: b(14) || ax < -0.6, right: b(15) || ax > 0.6,
       ok: b(0), back: b(1), pause: b(9),
     };
@@ -50,23 +50,23 @@ export function createInput(onMenu) {
     let pad = null;
     // one pad in versus goes to player 2, so player 1 keeps the keyboard
     if (!versus) pad = list.map(padState).reduce((a, p) => !a ? p : {
-      steer: Math.abs(p.steer) > Math.abs(a.steer) ? p.steer : a.steer, jump: a.jump || p.jump, slam: a.slam || p.slam, brake: a.brake || p.brake,
+      steer: Math.abs(p.steer) > Math.abs(a.steer) ? p.steer : a.steer, jump: a.jump || p.jump, slam: a.slam || p.slam, brake: a.brake || p.brake, toss: a.toss || p.toss,
     }, null);
     else if (list.length === 1) pad = player === 1 ? padState(list[0]) : null;
     else pad = padState(list[player]);
-    let left, right, jump, slam, brake;
+    let left, right, jump, slam, brake, toss;
     if (!versus) {
       left = down('KeyA', 'ArrowLeft'); right = down('KeyD', 'ArrowRight');
-      jump = down('Space', 'ArrowUp', 'KeyW'); slam = down('ShiftLeft', 'ShiftRight'); brake = down('KeyS', 'ArrowDown');
+      jump = down('Space', 'ArrowUp', 'KeyW'); slam = down('ShiftLeft', 'ShiftRight'); brake = down('KeyS', 'ArrowDown'); toss = down('KeyE', 'KeyF');
     } else if (player === 0) {
-      left = down('KeyA'); right = down('KeyD'); jump = down('Space', 'KeyW'); slam = down('ShiftLeft'); brake = down('KeyS');
+      left = down('KeyA'); right = down('KeyD'); jump = down('Space', 'KeyW'); slam = down('ShiftLeft'); brake = down('KeyS'); toss = down('KeyE');
     } else {
-      left = down('ArrowLeft'); right = down('ArrowRight'); jump = down('ArrowUp'); slam = down('ShiftRight', 'Enter', 'Slash'); brake = down('ArrowDown');
+      left = down('ArrowLeft'); right = down('ArrowRight'); jump = down('ArrowUp'); slam = down('ShiftRight', 'Enter', 'Slash'); brake = down('ArrowDown'); toss = down('Period', 'ControlRight');
     }
     const t = touch[player];
     let steer = (right || t.right ? 1 : 0) - (left || t.left ? 1 : 0);
     if (pad && Math.abs(pad.steer) > Math.abs(steer)) steer = pad.steer;
-    return { steer, jump: jump || !!t.jump || !!pad?.jump, slam: slam || !!t.slam || !!pad?.slam, brake: brake || !!t.brake || !!pad?.brake };
+    return { steer, jump: jump || !!t.jump || !!pad?.jump, slam: slam || !!t.slam || !!pad?.slam, brake: brake || !!t.brake || !!pad?.brake, toss: toss || !!t.toss || !!pad?.toss };
   };
   state.consume = () => { latched.clear(); for (const t of touch) if (t.tapJump) { t.tapJump = false; } };
   state.clear = () => { keys.clear(); latched.clear(); };
