@@ -11,7 +11,7 @@ const open = async name => {
   const c = await b.newContext({ viewport: { width: 640, height: 360 } });
   await c.addInitScript(() => {
     window.SHATTERLINE_PEER = { host: '127.0.0.1', port: 9000, path: '/', secure: false, config: { iceServers: [] } };
-    localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 2, glow: false }));
+    localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 3, glow: false, unlockAll: true }));
   });
   const p = await c.newPage();
   p.on('pageerror', e => errors.push(`${name}: ${e.message}`));
@@ -21,16 +21,18 @@ const open = async name => {
 };
 const state = p => p.evaluate(`(()=>{const g=${G},a=g.players[0].sim,r=g.players[1].sim;return {mode:g.mode,me:[Math.round(a.s),+a.d.toFixed(1),+a.slip.toFixed(1),g.bananas.ammo(g.players[0])],rival:[Math.round(r.s),+r.d.toFixed(1),+r.slip.toFixed(1)]}})()`);
 const wait = (p, expr) => p.waitForFunction(expr, null, { timeout: 40000, polling: 100 });
+// the track is picked on the way in; the host's choice is the one raced
+const versus = async (p, i = 0) => { await p.locator('#bVersus').click(); await p.locator('#trackList button').nth(i).click(); await p.locator('#tGo').click(); };
 const A = await open('A'), B = await open('B');
-await A.locator('#bVersus').click(); await A.locator('#oQuick').click(); await A.waitForTimeout(1500);
+await versus(A); await A.locator('#oQuick').click(); await A.waitForTimeout(1500);
 console.log('A alone:', await A.locator('#lobbyMsg').innerText());
-await B.locator('#bVersus').click(); await B.locator('#oQuick').click();
+await versus(B); await B.locator('#oQuick').click();
 await Promise.all([wait(A, `${G}.mode==='race'`), wait(B, `${G}.mode==='race'`)]);
 console.log('matched. A', JSON.stringify(await state(A)), '\n         B', JSON.stringify(await state(B)));
 await A.waitForTimeout(700);
 console.log('riding. A', JSON.stringify(await state(A)), '\n        B', JSON.stringify(await state(B)));
 // A third player must not be dropped into the running race
-const C = await open('C'); await C.locator('#bVersus').click(); await C.locator('#oQuick').click(); await C.waitForTimeout(6000);
+const C = await open('C'); await versus(C); await C.locator('#oQuick').click(); await C.waitForTimeout(6000);
 console.log('C while A and B race:', await C.evaluate(`${G}.mode`), '|', await C.locator('#lobbyMsg').innerText());
 await C.locator('#lCancel').click();
 // give A a banana and have them throw it at B, side by side
@@ -63,7 +65,7 @@ console.log('after B left:', JSON.stringify(await state(A)), '|', await A.evalua
 
 // ---- private room: wrong code, right code, a third rider, then a rematch
 const H = await open('H'), J = await open('J'), K = await open('K');
-for (const p of [H, J, K]) { await p.locator('#bVersus').click(); }
+await versus(H, 3); await versus(J); await versus(K);
 await H.locator('#oCreate').click(); await wait(H, `document.getElementById('lobbyCode').textContent.length===5`);
 const code = await H.locator('#lobbyCode').innerText();
 await H.screenshot({ path: `${out}/room-host.png` });
@@ -75,6 +77,7 @@ console.log('wrong code:', await J.locator('#lobbyMsg').innerText());
 await J.locator('#lCancel').click(); await J.locator('#oJoin').click(); await J.locator('#joinCode').fill(code.toLowerCase()); await J.locator('#joinCode').press('Enter');
 await Promise.all([wait(H, `${G}.mode==='race'`), wait(J, `${G}.mode==='race'`)]);
 console.log('room race started');
+for (const [n, p] of [['H', H], ['J', J]]) console.log(n, 'is racing on:', await p.locator('.sec').first().innerText());
 await K.locator('#oJoin').click(); await K.locator('#joinCode').fill(code); await K.locator('#jGo').click(); await K.waitForTimeout(3000);
 console.log('third rider:', await K.locator('#lobbyMsg').innerText());
 await land(H); await wait(H, `${G}.mode==='results'`); await H.locator('#rAgain').click();

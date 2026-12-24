@@ -31,7 +31,7 @@ function score(r, lane) {
   // speed now is distance later: chase boost pads, rails and cliff slams
   let v = r.s + r.vs * 0.25 + r.boost * 0.45 - Math.max(0, Math.abs(r.d) - (hw - 2)) * 1.6 - Math.abs(r.d - lane) * 0.08;
   if (r.rail >= 0) v += 4;
-  else if (!r.grounded && groundY(r.s, r.d) === null) v -= 5; // still over a chasm
+  else if (!r.grounded && groundY(r.s, r.d, r.time) === null) v -= 5; // still over a chasm
   return v;
 }
 

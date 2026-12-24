@@ -1,24 +1,27 @@
 // Bananas: pick them up on the run, then throw one at the rider ahead, smack the rider
 // alongside, or leave a peel behind for whoever is chasing. A hit means a slip.
 import * as THREE from 'three';
-import { LENGTH, HAZARDS, CHECKPOINTS, centerX, groundY, halfWidth } from './course.js';
+import { LENGTH, HAZARDS, CHECKPOINTS, GAPS, WALLS, VENTS, centerX, groundY, halfWidth } from './course.js';
 
 const MAX = 3, SLIP = 1.2;
 
 // one banana every so often, only where it is safe to ride over it
-const SPOTS = [];
-for (let s = 95, k = 0; s < LENGTH - 140; s += 85, k++) {
-  search: for (let ds = 0; ds < 60; ds += 3) for (const d of [[0, -3.5, 3.5], [3.5, 0, -3.5], [-3.5, 3.5, 0]][k % 3]) {
-    const at = s + ds;
-    if (Math.abs(d) > halfWidth(at) - 2) continue;
-    if ([-9, -4, 0, 4, 9].some(o => groundY(at + o, d) === null)) continue;
-    if (HAZARDS.some(h => Math.abs(h.s - at) < 14 && Math.abs(h.d - d) < h.r + 2)) continue;
-    if (CHECKPOINTS.some(c => at > c.s - 3 && at < c.s + 6)) continue;
-    SPOTS.push({ s: at, d });
-    break search;
+function findSpots() {
+  const spots = [];
+  for (let s = 95, k = 0; s < LENGTH - 140; s += 85, k++) {
+    search: for (let ds = 0; ds < 60; ds += 3) for (const d of [[0, -3.5, 3.5], [3.5, 0, -3.5], [-3.5, 3.5, 0]][k % 3]) {
+      const at = s + ds;
+      if (Math.abs(d) > halfWidth(at) - 2) continue;
+      if (GAPS.some(g => at > g.s0 - 10 && at < g.s1 + 10) || VENTS.some(v => Math.abs(v.s - at) < 8)) continue;
+      if (WALLS.some(w => at > w.s0 - 4 && at < w.s1 + 4 && Math.abs(w.d - d) < 2)) continue;
+      if (HAZARDS.some(h => Math.abs(h.s - at) < 14 && Math.abs(h.d - d) < h.r + h.amp + 2)) continue;
+      if (CHECKPOINTS.some(c => at > c.s - 3 && at < c.s + 6)) continue;
+      spots.push({ s: at, d });
+      break search;
+    }
   }
+  return spots;
 }
-export const BANANA_SPOTS = SPOTS;
 
 export function createBananas(scene, { onEvent }) {
   const skin = new THREE.MeshBasicMaterial({ color: 0xffe135 });
@@ -39,7 +42,8 @@ export function createBananas(scene, { onEvent }) {
     scene.add(g);
     return g;
   }
-  const pickups = SPOTS.map(spot => {
+  let pickups = [];
+  const place = () => { pickups = findSpots().map(spot => {
     const m = mesh(), y = groundY(spot.s, spot.d);
     m.position.set(centerX(spot.s) + spot.d, y + 0.55, -spot.s);
     return { ...spot, y, m };
@@ -48,7 +52,7 @@ export function createBananas(scene, { onEvent }) {
   // a ring on the snow marks each pickup from far off
   const ring = new THREE.RingGeometry(0.75, 1, 20); ring.rotateX(-Math.PI / 2);
   const ringSkin = new THREE.MeshBasicMaterial({ color: 0xffd21f, transparent: true, opacity: 0.75, depthWrite: false });
-  for (const k of pickups) { k.ring = new THREE.Mesh(ring, ringSkin); k.ring.position.set(centerX(k.s) + k.d, k.y + 0.06, -k.s); k.ring.visible = false; scene.add(k.ring); }
+  for (const k of pickups) { k.ring = new THREE.Mesh(ring, ringSkin); k.ring.position.set(centerX(k.s) + k.d, k.y + 0.06, -k.s); k.ring.visible = false; scene.add(k.ring); } };
 
   let shots = [], peels = [], on = false, nextId = 1;
   const state = p => (p.ban ||= { ammo: 0, taken: new Set(), shield: 0, held: false, wait: null });
@@ -109,7 +113,14 @@ export function createBananas(scene, { onEvent }) {
     }
   }
 
+  place();
+
   return {
+    // the course changed: move the pickups with it
+    rebuild() {
+      for (const k of pickups) scene.remove(k.m, k.ring);
+      place();
+    },
     reset, toss, slip, shoot, addPeel,
     ammo: p => state(p).ammo,
     removePeel(id) { const i = peels.findIndex(q => q.id === id); if (i >= 0) scene.remove(peels.splice(i, 1)[0].m); },

@@ -1,71 +1,16 @@
-// Static low-poly course, sky, backdrop and the avalanche.
+// The course mesh for whichever track is loaded: snow, chasms, rails, gates and signs,
+// plus that track's scenery and obstacles. dispose() removes it all again.
 import * as THREE from 'three';
 import {
-  LENGTH, HAZARDS, GAPS, RAILS, PADS, SIGNS, KICKERS, CHECKPOINTS, SECTIONS,
-  centerX, baseY, halfWidth, groundY, railD, railY,
+  LENGTH, TRACK, HAZARDS, GAPS, RAILS, PADS, SIGNS, KICKERS, CHECKPOINTS, SECTIONS, WALLS, VENTS, ICE, TUNNELS, OPEN,
+  PLATFORMS, BRIDGES, centerX, baseY, halfWidth, groundY, railD, railY, moveD, isLive, beat,
 } from './course.js';
+import { THEMES } from './themes.js';
+import { createScenery } from './scenery.js';
+import { createHazards } from './hazards.js';
 
-export const toWorld = (s, d, y, out = new THREE.Vector3()) => out.set(centerX(s) + d, y, -s);
-
-const C = h => new THREE.Color(h);
-const hash = (a, b = 0) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
-
-// neon pair per course section
-const NEON = [
-  [0x19e3ff, 0x7a5cff], [0x19e3ff, 0xff3df0], [0x7a5cff, 0x19e3ff], [0x21ffc0, 0x2f7bff],
-  [0xff3df0, 0x7a5cff], [0x19e3ff, 0x21ffc0], [0x7a5cff, 0xff3df0], [0xff3df0, 0x19e3ff], [0x19e3ff, 0xff3df0],
-].map(p => p.map(C));
-function neonAt(s, side) {
-  let i = 0;
-  while (i + 1 < SECTIONS.length && s >= SECTIONS[i + 1][0]) i++;
-  const c = NEON[i][side].clone();
-  const next = SECTIONS[i + 1];
-  if (next && next[0] - s < 30) c.lerp(NEON[i + 1][side], 1 - (next[0] - s) / 30);
-  return c;
-}
-
-class Builder {
-  constructor() { this.p = []; this.c = []; }
-  tri(a, b, c, ca, cb = ca, cc = ca) {
-    this.p.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-    this.c.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
-  }
-  quad(a, b, c, d, ca, cb = ca, cc = ca, cd = ca) { this.tri(a, b, c, ca, cb, cc); this.tri(a, c, d, ca, cc, cd); }
-  geo(g, matrix, color, jitter = 0) {
-    const src = g.index ? g.toNonIndexed() : g;
-    const pos = src.getAttribute('position');
-    const v = new THREE.Vector3(), col = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i).applyMatrix4(matrix);
-      this.p.push(v.x, v.y, v.z);
-      col.copy(color).multiplyScalar(1 + (hash(Math.floor(i / 3), v.x) - 0.5) * jitter);
-      this.c.push(col.r, col.g, col.b);
-    }
-  }
-  build(material, normals) {
-    if (!this.p.length) return null;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
-    if (normals) g.computeVertexNormals();
-    g.computeBoundingSphere();
-    return new THREE.Mesh(g, material);
-  }
-}
-
-const M = (x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) =>
-  new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
-    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
-const V = (x, y, z) => new THREE.Vector3(x, y, z);
-
-function textTexture(draw, w = 256, h = 160) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
+import { toWorld, C, hash, V, M, Builder, textTexture } from './kit.js';
+export { toWorld };
 
 function signTexture(kind) {
   return textTexture((g, w, h) => {
@@ -94,25 +39,42 @@ function signTexture(kind) {
 }
 
 export function createWorld(scene) {
-  const lit = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const theme = THEMES[TRACK.id];
+  const root = new THREE.Group();
+  scene.add(root);
+  const lit = new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, specular: theme.shine[0], shininess: theme.shine[1] });
+  const prop = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const add = new THREE.MeshBasicMaterial({
     vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
   });
   const CH = 100;
   const chunks = [];
-  for (let i = -1; i <= Math.ceil((LENGTH + 250) / CH); i++) chunks[i + 1] = { lit: new Builder(), glow: new Builder(), add: new Builder() };
+  for (let i = -1; i <= Math.ceil((LENGTH + 250) / CH); i++) chunks[i + 1] = { lit: new Builder(), prop: new Builder(), glow: new Builder(), add: new Builder() };
   const at = s => chunks[Math.max(0, Math.min(chunks.length - 1, Math.floor(s / CH) + 1))];
   const P = (s, d, y) => toWorld(s, d, y);
 
+  const neon = theme.neon.map(p => p.map(C));
+  const neonAt = (s, side) => {
+    let i = 0;
+    while (i + 1 < SECTIONS.length && s >= SECTIONS[i + 1][0]) i++;
+    const c = neon[i % neon.length][side].clone();
+    const next = SECTIONS[i + 1];
+    if (next && next[0] - s < 30) c.lerp(neon[(i + 1) % neon.length][side], 1 - (next[0] - s) / 30);
+    return c;
+  };
+  const openAt = (s, side) => OPEN.some(o => o.side === side && s >= o.s0 && s < o.s1);
   // ---- snow floor ---------------------------------------------------------
-  const snowA = C(0x8fb4e8), snowB = C(0x6d92d0), groove = C(0x5576b8);
+  const [snowA, snowB, groove] = theme.floor.map(C), iceCol = C(theme.ice);
   const floorColor = (s, d, hw, k) => {
     const col = snowA.clone().lerp(snowB, hash(s, d) * 0.9);
     if (k) col.lerp(C(0xd4e8ff), 0.6);
     const edge = Math.max(0, (Math.abs(d) - (hw - 3.5)) / 4.5);
     col.lerp(neonAt(s, d < 0 ? 0 : 1), Math.min(0.62, edge * 0.55));
     if (Math.floor(s / 12) % 2 === 0) col.lerp(groove, 0.14);
+    if (ICE.some(i => s >= i.s0 && s < i.s1)) col.lerp(iceCol, 0.7 + hash(Math.floor(s / 4), Math.floor(d / 3)) * 0.3);
+    // the city rides on buried streets: lane markings show through
+    if (TRACK.id === 'city' && Math.abs(Math.abs(d) - hw / 3) < 0.9 && Math.floor(s / 6) % 2 === 0) col.lerp(C(0xffe9a0), 0.45);
     return col;
   };
   const gapAt = s => GAPS.filter(g => s >= g.s0 && s < g.s1);
@@ -151,45 +113,14 @@ export function createWorld(scene) {
       const top = Y(ss, 0);
       let next = baseY(ss + 0.01);
       for (const k of KICKERS) if (ss >= k.s0 && ss < k.s1) next += k.h * (ss - k.s0) / (k.s1 - k.s0);
-      if (top - next > 0.6 && !gs.length) b.quad(P(ss, -hwx - edgeW, top), P(ss, hwx + edgeW, top), P(ss, hwx + edgeW, next), P(ss, -hwx - edgeW, next), C(0x25407a));
+      if (top - next > 0.6 && !gs.length) b.quad(P(ss, -hwx - edgeW, top), P(ss, hwx + edgeW, top), P(ss, hwx + edgeW, next), P(ss, -hwx - edgeW, next), C(theme.depth[0]));
     }
 
-    // ---- walls
-    for (const side of [-1, 1]) {
-      const prof = (ss, h) => {
-        const k = Math.round(ss);
-        const j = i => hash(k * 0.37, i * 3 + side);
-        const e = h + edgeW;
-        const gapHere = GAPS.some(g => ss > g.s0 - 3 && ss < g.s1 + 3);
-        const y = baseY(ss);
-        return [
-          [e, y - (gapHere ? 30 : 0.2)], [e + 0.2 + j(1) * 0.5, y + 1.6 + j(2)],
-          [e + 1.2 + j(3) * 2.4, y + 5 + j(4) * 3], [e + 0.8 + j(5) * 3, y + 9 + j(6) * 5],
-          [e + 6 + j(7) * 5, y + 13 + j(8) * 7],
-        ].map(([d, yy]) => P(ss, side * d, yy));
-      };
-      if (s % 6 !== 0) continue;
-      const A = prof(s, halfWidth(s)), B = prof(s + 6, halfWidth(s + 6));
+    // neon strip with halo along both edges
+    if (s % 6 === 0) for (const side of [-1, 1]) {
       const nc = neonAt(s, side < 0 ? 0 : 1);
-      const cols = [
-        C(0x2b5a9e).lerp(nc, 0.55), C(0x21457f).lerp(nc, 0.28), C(0x17295c).lerp(nc, 0.1), C(0x101a40),
-      ];
-      const wb = at(s + 3).lit;
-      for (let i = 0; i < 4; i++) {
-        const c1 = cols[i].clone().multiplyScalar(0.75 + hash(s, i + side) * 0.55);
-        const c2 = cols[i].clone().multiplyScalar(0.75 + hash(s + 1, i - side) * 0.55);
-        if (side > 0) { wb.tri(A[i], A[i + 1], B[i], c1); wb.tri(B[i], A[i + 1], B[i + 1], c2); }
-        else { wb.tri(A[i], B[i], A[i + 1], c1); wb.tri(B[i], B[i + 1], A[i + 1], c2); }
-      }
-      // embedded ice shards
-      if (hash(s, side * 9) > 0.72) {
-        const h = 2 + hash(s, 4) * 5;
-        wb.geo(new THREE.ConeGeometry(0.9, h, 4), M(centerX(s) + side * (halfWidth(s) + edgeW + 1.4), baseY(s) + h * 0.3, -s, hash(s, 5) * 0.4 - 0.2, hash(s, 6) * 3, -side * 0.45),
-          C(0x3a74bd).lerp(nc, 0.4), 0.35);
-      }
-      // neon strip with halo
       const gb = at(s + 3);
-      const strip = (ss) => P(ss, side * (halfWidth(ss) + edgeW + 0.1), baseY(ss) + 1.05);
+      const strip = ss => P(ss, side * (halfWidth(ss) + edgeW + 0.1), baseY(ss) + (openAt(ss, side) ? 0.15 : 1.05));
       const a = strip(s), z = strip(s + 6);
       const up = (p, h) => V(p.x, p.y + h, p.z);
       const hot = nc.clone().multiplyScalar(2.2);
@@ -201,7 +132,8 @@ export function createWorld(scene) {
   }
 
   // ---- chasms: glowing lips and depths ------------------------------------
-  const warn = C(0xff6200).multiplyScalar(1.9), deep = C(0x3a1a8a), black = C(0x000000);
+  const rim = C(theme.depth[0]), pit = C(theme.depth[1]);
+  const warn = C(0xff6200).multiplyScalar(1.9), deep = C(theme.depth[2]), black = C(0x000000);
   for (const g of GAPS) {
     const d0 = Math.max(g.d0, -halfWidth(g.s0) - 1.6), d1 = Math.min(g.d1, halfWidth(g.s0) + 1.6);
     const e0 = Math.max(g.d0, -halfWidth(g.s1) - 1.6), e1 = Math.min(g.d1, halfWidth(g.s1) + 1.6);
@@ -211,7 +143,7 @@ export function createWorld(scene) {
       const b = at(s);
       b.glow.quad(P(s + off, a, y), P(s + off, z, y), P(s, z, y), P(s, a, y), warn);
       // face of the chasm
-      b.lit.quad(P(s, a, y - 0.05), P(s, z, y - 0.05), P(s, z, y - 26), P(s, a, y - 26), C(0x2c4a8c), C(0x2c4a8c), C(0x090b24), C(0x090b24));
+      b.lit.quad(P(s, a, y - 0.05), P(s, z, y - 0.05), P(s, z, y - 26), P(s, a, y - 26), rim, rim, pit, pit);
       b.add.quad(P(s - off * 0.1, a, y), P(s - off * 0.1, z, y), P(s - off * 0.1, z, y + 1.5), P(s - off * 0.1, a, y + 1.5),
         C(0x66300a), C(0x66300a), black, black);
     }
@@ -220,7 +152,7 @@ export function createWorld(scene) {
       if (!ok) continue;
       for (let s = g.s0; s < g.s1; s += 2) {
         const b = at(s);
-        b.lit.quad(P(s, d, baseY(s)), P(s + 2, d, baseY(s + 2)), P(s + 2, d, baseY(s + 2) - 24), P(s, d, baseY(s) - 24), C(0x223c78), C(0x223c78), C(0x090b24), C(0x090b24));
+        b.lit.quad(P(s, d, baseY(s)), P(s + 2, d, baseY(s + 2)), P(s + 2, d, baseY(s + 2) - 24), P(s, d, baseY(s) - 24), rim, rim, pit, pit);
         const inward = d === d0 ? -0.35 : 0.35;
         b.glow.quad(P(s, d + inward, baseY(s) + 0.05), P(s + 2, d + inward, baseY(s + 2) + 0.05), P(s + 2, d, baseY(s + 2) + 0.05), P(s, d, baseY(s) + 0.05), warn);
       }
@@ -253,57 +185,16 @@ export function createWorld(scene) {
     at(r.s0).glow.geo(new THREE.TorusGeometry(1.15, 0.07, 4, 6, Math.PI), M(p.x, p.y, p.z), railHot);
   }
 
-  // ---- hazards --------------------------------------------------------------
-  const red = C(0xff2255), hotRed = C(0xff2255).multiplyScalar(2.2);
-  const disc = (b, s, d, r) => {
-    const y = baseY(s) + 0.06, n = 10;
-    for (let i = 0; i < n; i++) {
-      const a = i / n * Math.PI * 2, z = (i + 1) / n * Math.PI * 2;
-      b.add.tri(P(s, d, y), P(s - Math.sin(a) * r, d + Math.cos(a) * r, y), P(s - Math.sin(z) * r, d + Math.cos(z) * r, y),
-        C(0xaa1540), black, black);
-    }
-  };
-  for (const h of HAZARDS) {
-    const b = at(h.s), y = baseY(h.s), x = centerX(h.s) + h.d, z = -h.s;
-    if (h.type === 'crystal') {
-      disc(b, h.s, h.d, h.r * 2.2);
-      const n = 5;
-      for (let i = 0; i < n; i++) {
-        const main = i === 0;
-        const hh = main ? 3.4 : 1.3 + hash(h.s, i) * 1.5;
-        const a = i * 1.7;
-        const ox = main ? 0 : Math.cos(a) * h.r * 0.55, oz = main ? 0 : Math.sin(a) * 0.55;
-        const rad = main ? h.r * 0.55 : h.r * 0.32;
-        const m = M(x + ox, y + hh / 2 - 0.15, z + oz, oz * 0.5, hash(i, h.s) * 3, -ox * 0.45);
-        b.glow.geo(new THREE.ConeGeometry(rad, hh, 5), m, C(0xd81e62), 1.1);
-        b.glow.geo(new THREE.ConeGeometry(rad * 0.3, hh * 0.4, 5), m.clone().multiply(M(0, hh * 0.34, 0)), hotRed);
-      }
-    } else if (h.type === 'rock') {
-      disc(b, h.s, h.d, h.r * 2);
-      b.lit.geo(new THREE.DodecahedronGeometry(h.r, 0), M(x, y + 0.45, z, hash(h.s), hash(h.s, 2) * 3, 0, 1, 0.85, 0.8), C(0x3b3f63), 0.5);
-      b.glow.geo(new THREE.TorusGeometry(h.r * 0.93, 0.08, 4, 8), M(x, y + 0.5, z, Math.PI / 2 - 0.25, 0, 0, 1, 0.82, 1), hotRed);
-    } else if (h.type === 'log') {
-      const w = h.r * 2;
-      b.lit.geo(new THREE.CylinderGeometry(0.42, 0.48, w, 6), M(x, y + 0.4, z, 0, 0, Math.PI / 2), C(0x6b86c4), 0.35);
-      b.glow.geo(new THREE.BoxGeometry(w, 0.13, 0.13), M(x, y + 0.82, z + 0.12), hotRed);
-      b.glow.geo(new THREE.BoxGeometry(w, 0.08, 0.1), M(x, y + 0.34, z + 0.47), hotRed);
-      b.add.quad(V(x - h.r, y + 0.07, z + 2.4), V(x + h.r, y + 0.07, z + 2.4), V(x + h.r, y + 0.07, z), V(x - h.r, y + 0.07, z), black, black, C(0x99102f), C(0x99102f));
-    } else if (h.type === 'arch') {
-      const w = halfWidth(h.s) + 1.6, cx = centerX(h.s);
-      for (const sd of [-1, 1]) b.lit.geo(new THREE.CylinderGeometry(0.5, 0.9, 5, 5), M(cx + sd * w, y + 2.3, z), C(0x4a66a8), 0.3);
-      b.lit.geo(new THREE.BoxGeometry(w * 2, 1.5, 0.8), M(cx, y + 3.1, z), C(0x2a3766), 0.3);
-      b.glow.geo(new THREE.BoxGeometry(w * 2, 0.16, 0.9), M(cx, y + 2.28, z), hotRed);
-      for (let i = -w + 1; i < w - 0.5; i += 1.2) b.glow.geo(new THREE.ConeGeometry(0.2, 0.5, 4), M(cx + i, y + 2.02, z, Math.PI), red, 0.6);
-      b.add.quad(V(cx - w, y + 2.2, z), V(cx + w, y + 2.2, z), V(cx + w, y + 1.4, z), V(cx - w, y + 1.4, z), C(0x551025), C(0x551025), black, black);
-    }
-  }
+  const kit = { root, theme, at, P, neonAt, openAt, materials: { lit, prop, glow, add } };
+  const scenery = createScenery(kit);
+  const obstacles = createHazards(kit);
 
   // ---- checkpoint, start and finish gates -----------------------------------
   const gate = (s, color, big) => {
     const b = at(s), w = halfWidth(s) + 1.1, y = baseY(s), cx = centerX(s), h = big ? 7 : 4.6;
     for (const sd of [-1, 1]) {
       b.glow.geo(new THREE.BoxGeometry(0.22, h, 0.22), M(cx + sd * w, y + h / 2, -s), color);
-      b.lit.geo(new THREE.ConeGeometry(0.8, 1.2, 5), M(cx + sd * w, y + 0.5, -s), C(0x4a66a8));
+      b.lit.geo(new THREE.ConeGeometry(0.8, 1.2, 5), M(cx + sd * w, y + 0.5, -s), C(theme.wallTint[1]));
     }
     if (big) b.glow.geo(new THREE.BoxGeometry(w * 2, 0.3, 0.3), M(cx, y + h, -s), color);
     else for (const sd of [-1, 1]) b.glow.geo(new THREE.BoxGeometry(2.4, 0.16, 0.16), M(cx + sd * (w - 1.2), y + h, -s), color);
@@ -313,9 +204,9 @@ export function createWorld(scene) {
   gate(LENGTH, C(0xffd23d).multiplyScalar(2.4), true);
 
   for (const ch of chunks) {
-    for (const [key, mat] of [['lit', lit], ['glow', glow], ['add', add]]) {
-      const m = ch[key].build(mat, key === 'lit');
-      if (m) { m.matrixAutoUpdate = false; scene.add(m); }
+    for (const [key, mat] of [['lit', lit], ['prop', prop], ['glow', glow], ['add', add]]) {
+      const m = ch[key].build(mat, key === 'lit' || key === 'prop');
+      if (m) { m.matrixAutoUpdate = false; m.receiveShadow = key === 'lit'; root.add(m); }
     }
   }
 
@@ -326,7 +217,7 @@ export function createWorld(scene) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2), signMat(sg.kind));
     m.position.copy(toWorld(sg.s, sg.side * (halfWidth(sg.s) - 0.1), baseY(sg.s) + 3.2));
     m.rotation.y = -sg.side * 0.28;
-    scene.add(m);
+    root.add(m);
   }
   const banner = (s, text, color) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 2), new THREE.MeshBasicMaterial({
@@ -336,7 +227,7 @@ export function createWorld(scene) {
       }, 512, 102),
     }));
     m.position.copy(toWorld(s, 0, baseY(s) + 6));
-    scene.add(m);
+    root.add(m);
   };
   banner(LENGTH, 'FINISH', '#ffd23d');
 
@@ -351,62 +242,23 @@ export function createWorld(scene) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 5), padMat);
     m.rotation.x = -Math.PI / 2 - Math.atan(0.16);
     m.position.copy(toWorld(p.s, p.d, baseY(p.s) + 0.09));
-    scene.add(m);
+    root.add(m);
   }
-
-  const sky = createSky(); scene.add(sky);
-  const peaks = createPeaks(); scene.add(peaks);
 
   return {
-    sky, peaks,
-    update(t) { padTex.offset.y = -t * 1.6; sky.material.uniforms.time.value = t; },
-    follow(camera) {
-      sky.position.copy(camera.position);
-      peaks.position.set(camera.position.x, camera.position.y - 30, camera.position.z);
+    theme,
+    update(t) { padTex.offset.y = -t * 1.6; scenery.update(t); },
+    // moving obstacles depend on who is looking: call before drawing each view
+    animate(viewerS, t) { obstacles.animate(viewerS, t); },
+    follow(camera) { scenery.follow(camera); },
+    dispose() {
+      scene.remove(root);
+      root.traverse(o => {
+        o.geometry?.dispose();
+        for (const m of [].concat(o.material || [])) { m.map?.dispose(); m.dispose(); }
+      });
     },
   };
-}
-
-function createSky() {
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { time: { value: 0 } },
-    vertexShader: 'varying vec3 v; void main(){ v = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-    fragmentShader: `
-      uniform float time; varying vec3 v;
-      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
-      void main(){
-        vec3 n = normalize(v);
-        float up = clamp(n.y, -0.2, 1.0);
-        vec3 col = mix(vec3(0.045,0.045,0.16), vec3(0.004,0.006,0.03), smoothstep(0.0,0.6,up));
-        float a = atan(n.x, -n.z);
-        for (int i = 0; i < 2; i++) {
-          float fi = float(i);
-          float band = 0.24 + fi*0.17 + 0.07*sin(a*3.0 + time*0.11 + fi*2.0) + 0.04*sin(a*7.0 - time*0.17);
-          float k = exp(-pow((n.y-band)*11.0, 2.0)) * (0.5 + 0.5*sin(a*23.0 + sin(a*5.0+time*0.2)*3.0));
-          k *= smoothstep(-0.01, 0.1, n.y - band + 0.08);
-          col += mix(vec3(0.02,0.55,0.38), vec3(0.33,0.08,0.6), fi) * k * 0.55;
-        }
-        vec2 g = floor(vec2(a*140.0, n.y*140.0));
-        col += step(0.9965, h(g)) * smoothstep(0.05,0.3,up) * (0.4 + 0.6*sin(time*2.0 + h(g+3.0)*30.0)*0.5);
-        gl_FragColor = vec4(col, 1.0);
-        #include <colorspace_fragment>
-      }`,
-  });
-  const m = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 12), mat);
-  m.renderOrder = -10; m.frustumCulled = false;
-  return m;
-}
-
-function createPeaks() {
-  const b = new Builder();
-  for (let i = 0; i < 46; i++) {
-    const a = i / 46 * Math.PI * 2;
-    const r = 250 + hash(i, 1) * 90, h = 55 + hash(i, 2) * 85;
-    b.geo(new THREE.ConeGeometry(30 + hash(i, 3) * 45, h, 5), M(Math.sin(a) * r, h / 2 - 20, -Math.cos(a) * r, 0, hash(i, 4) * 3, 0), C(0x141c4a), 0.6);
-  }
-  const m = b.build(new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }), false);
-  m.renderOrder = -9; m.frustumCulled = false;
-  return m;
 }
 
 // ---- avalanche --------------------------------------------------------------
@@ -428,16 +280,49 @@ export function createAvalanche(scene) {
   const puffMat = new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, opacity: 0.7, color: 0xb9ccf2 });
   for (let i = 0; i < 34; i++) { const s = new THREE.Sprite(puffMat); puffs.push(s); scene.add(s); }
   const dummy = new THREE.Object3D();
+  // the city's pursuer: a driverless plough as wide as the street
+  const machine = new THREE.Group();
+  const part = (w, h, d, x, y, z, color, basic) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), basic ? new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(2.2) }) : new THREE.MeshLambertMaterial({ color, emissive: 0x14142c, flatShading: true }));
+    m.position.set(x, y, z); machine.add(m); return m;
+  };
+  part(15, 2.4, 1, 0, 1.3, -1.6, 0xe0a010).rotation.x = -0.35; // blade
+  part(15.2, 0.25, 0.3, 0, 2.55, -1.9, 0xff2255, true);
+  for (let i = -6; i <= 6; i += 2) part(0.5, 2.5, 0.12, i, 1.3, -2.15, 0x201408).rotation.set(-0.35, 0, 0.5);
+  part(10, 3.4, 5, 0, 2.4, 1.8, 0x39406c);
+  part(5, 2.2, 3, 0, 5.1, 2.2, 0x555f9c);
+  part(4.2, 0.7, 0.2, 0, 5.4, 0.65, 0xff2255, true);
+  for (const x of [-4.3, 4.3]) { part(1.1, 0.7, 0.2, x, 3.4, -0.75, 0xfff0c0, true); part(1.6, 1.6, 6.4, x * 1.25, 0.8, 1.8, 0x161a30); }
+  const beaconL = part(0.7, 0.5, 0.7, -1.8, 6.5, 2.2, 0xff8a00, true), beaconR = part(0.7, 0.5, 0.7, 1.8, 6.5, 2.2, 0xff2255, true);
+  machine.visible = false;
+  scene.add(machine);
+  let look = {};
   return {
+    setTheme(c) {
+      look = c;
+      rocks.material.color.setHex(c.rock); rocks.material.emissive.setHex(c.glow);
+      puffMat.color.setHex(c.puff);
+      machine.visible = false;
+    },
     update(aS, t, rider) {
       const hw = halfWidth(Math.max(0, aS)) + 2;
+      // the last mountain's slide is bigger than the rest, and grows as you near the end
+      const grow = look.giant ? 1.2 + Math.max(0, Math.min(1, (aS - 1200) / 900)) * 0.45 : 1;
+      machine.visible = !!look.machine && aS > -100;
+      if (machine.visible) {
+        const y = baseY(aS) + 0.2 + Math.sin(t * 23) * 0.06;
+        machine.position.set(centerX(aS), y, -(aS - 3.5));
+        machine.rotation.x = -Math.atan((baseY(aS - 4) - baseY(aS + 4)) / 8);
+        machine.scale.x = Math.min(1.2, (hw * 2) / 15);
+        beaconL.visible = Math.sin(t * 9) > 0; beaconR.visible = !beaconL.visible;
+      }
       for (let i = 0; i < N; i++) {
         const back = Math.pow(hash(i, 2), 1.3) * 22 - 1;
         const s = aS - back;
         const lift = Math.max(0, 1 - back / 30);
         const roll = (t * (1.2 + hash(i, 5)) + hash(i, 6) * 6) % (Math.PI * 2);
-        const size = 0.45 + hash(i, 4) * 1.5 * (0.5 + lift * 0.5);
-        const y = baseY(s) + hash(i, 3) * 6.5 * lift + Math.abs(Math.sin(roll)) * 1.6;
+        const size = (0.45 + hash(i, 4) * 1.5 * (0.5 + lift * 0.5)) * grow * (look.machine && back < 8 ? 0.5 : 1);
+        const y = baseY(s) + hash(i, 3) * 6.5 * lift * grow + Math.abs(Math.sin(roll)) * 1.6;
         dummy.position.set(centerX(s) + (hash(i, 1) * 2 - 1) * hw, y, -(s + Math.max(0, Math.cos(roll)) * 1.6));
         dummy.rotation.set(roll, hash(i, 7) * 6, roll * 0.5);
         dummy.scale.setScalar(size);
@@ -467,7 +352,7 @@ export function createAvalanche(scene) {
         const s = aS - back;
         const wob = Math.sin(t * 2.3 + i) * 0.8;
         p.position.set(centerX(s) + ((i % 9) / 8 * 2 - 1) * hw + wob, baseY(s) + 1.5 + hash(i, 12) * 8 + wob, -s);
-        p.scale.setScalar(6 + hash(i, 13) * 6 + wob);
+        p.scale.setScalar((6 + hash(i, 13) * 6 + wob) * grow);
       });
     },
   };

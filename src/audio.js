@@ -4,7 +4,7 @@ import { createMusic } from './music.js';
 export function createAudio() {
   let ctx = null, master, music, sfx, noise, loops;
   let musicVol = 0.6, sfxVol = 0.8, step = 0, nextTime = 0, intensity = 0, playing = false, timer = null;
-  let tracks, track = 'amapiano';
+  let tracks, track = 'amapiano', place = { wind: 1, drone: null }, drone = null;
 
   function init() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
@@ -33,6 +33,16 @@ export function createAudio() {
     o.connect(f); f.connect(g); g.connect(sfx); o.start();
     loops.tone = { o, g };
     tracks = createMusic(ctx, noise, music);
+    // each mountain has its own voice under the wind: howling, lava or city hum
+    const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true;
+    const hum = ctx.createOscillator(); hum.type = 'sawtooth';
+    const nf = ctx.createBiquadFilter(), hf = ctx.createBiquadFilter(), ng = ctx.createGain(), hg = ctx.createGain();
+    const lfo = ctx.createOscillator(), lfoGain = ctx.createGain();
+    hf.type = 'lowpass'; hf.frequency.value = 220; ng.gain.value = 0; hg.gain.value = 0; lfo.frequency.value = 0.13;
+    src.connect(nf); nf.connect(ng); ng.connect(sfx); hum.connect(hf); hf.connect(hg); hg.connect(sfx);
+    lfo.connect(lfoGain); lfoGain.connect(nf.frequency);
+    src.start(); hum.start(); lfo.start();
+    drone = { nf, ng, hum, hg, lfoGain };
     nextTime = ctx.currentTime + 0.1;
     timer = setInterval(schedule, 30);
     ctx.resume();
@@ -78,12 +88,22 @@ export function createAudio() {
       if (ctx) { music.gain.value = m * 0.5; sfx.gain.value = s; }
     },
     setPlaying(v) { playing = v; },
+    setPlace(p) { place = p; },
     setTrack(name) { if (name !== track) { track = name; step = 0; } },
     // continuous layers, driven once per frame
     ambience({ speed = 0, turn = 0, rail = false, danger = 0 }) {
       if (!ctx) return;
       intensity = danger;
-      set(loops.wind.g.gain, Math.min(0.22, speed * speed * 0.00009));
+      set(loops.wind.g.gain, Math.min(0.3, speed * speed * 0.00009 * place.wind));
+      const d = place.drone, on = speed > 0 ? 1 : 0.6;
+      set(drone.ng.gain, d?.type === 'howl' ? 0.09 * on : d?.type === 'lava' ? 0.3 * on : 0);
+      set(drone.hg.gain, d?.type === 'hum' ? 0.07 * on : 0);
+      if (d) {
+        drone.nf.type = d.type === 'lava' ? 'lowpass' : 'bandpass';
+        drone.nf.Q.value = d.type === 'howl' ? 7 : 1;
+        set(drone.nf.frequency, d.freq); set(drone.lfoGain.gain, d.type === 'howl' ? d.freq * 0.35 : 20);
+        if (d.type === 'hum') set(drone.hum.frequency, d.freq);
+      }
       set(loops.wind.f.frequency, 350 + speed * 18);
       set(loops.carve.g.gain, Math.min(0.16, turn * 0.15));
       set(loops.rumble.g.gain, speed > 0 ? 0.12 + danger * danger * 1.3 : 0);
@@ -110,6 +130,10 @@ export function createAudio() {
         case 'pickup': voice(t, 'triangle', 784, 0.1, 0.2); voice(t + 0.07, 'triangle', 1175, 0.16, 0.2); break;
         case 'toss': burst(t, 'bandpass', 900, 0.2, 0.3, sfx, 2800); break;
         case 'slip': voice(t, 'sine', 900, 0.45, 0.3, sfx, 140); burst(t, 'highpass', 1800, 0.3, 0.25); break;
+        case 'vent': burst(t, 'bandpass', 500, 0.6, 0.55, sfx, 4200); voice(t, 'sine', 130, 0.4, 0.3, sfx, 560); break;
+        case 'thud': voice(t, 'sine', 70, 0.4, 0.55 * (a || 1), sfx, 28); burst(t, 'lowpass', 600, 0.35, 0.35 * (a || 1)); break;
+        case 'blast': burst(t, 'lowpass', 2600, 0.5, 0.4, sfx, 200); voice(t, 'sine', 90, 0.35, 0.4, sfx, 40); break;
+        case 'zap': voice(t, 'sawtooth', 1400, 0.22, 0.09, sfx, 240, 5000); break;
         case 'count': voice(t, 'square', 440, 0.18, 0.13, sfx, 0, 2000); break;
         case 'go': voice(t, 'square', 880, 0.45, 0.16, sfx, 0, 3000); break;
         case 'ui': voice(t, 'triangle', 660, 0.07, 0.16); break;

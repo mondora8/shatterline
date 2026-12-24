@@ -7,7 +7,7 @@ const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-un
 const G = 'window.__shatterline', errors = [];
 const open = async o => {
   const c = await b.newContext(o);
-  await c.addInitScript(() => localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 2 })));
+  await c.addInitScript(() => localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 3 })));
   const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message));
   await p.goto(url); await p.waitForTimeout(1200);
   return p;
@@ -17,7 +17,7 @@ const log = async (p, label) => { await p.waitForTimeout(350); console.log(label
 const centre = async (p, sel) => { const r = await p.locator(sel).boundingBox(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, r: r.width / 2 }; };
 
 const ph = await open({ viewport: { width: 740, height: 340 }, hasTouch: true, isMobile: true });
-await ph.locator('#bSolo').tap(); await ph.waitForFunction(`${G}.mode==='race'`); await ph.waitForTimeout(300);
+await ph.locator('#bSolo').tap(); await ph.locator('#tGo').tap(); await ph.waitForFunction(`${G}.mode==='race'`); await ph.waitForTimeout(300);
 const cdp = await ph.context().newCDPSession(ph);
 const fingers = async (type, list) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: list.map(([id, x, y]) => ({ id, x, y })) });
 const s = await centre(ph, '[data-stick="0"] .base'), j = await centre(ph, '[data-t="0:jump"]');
@@ -36,7 +36,7 @@ await ph.keyboard.press('Escape'); await ph.waitForTimeout(300); await fingers('
 await ph.evaluate(`${G}.start('versus')`); await ph.waitForTimeout(2600); await ph.screenshot({ path: `${out}/3-phone-split.png` });
 
 const pc = await open({ viewport: { width: 1280, height: 720 } });
-await pc.locator('#bSolo').click(); await pc.waitForFunction(`${G}.mode==='race'`); await pc.waitForTimeout(300);
+await pc.locator('#bSolo').click(); await pc.locator('#tGo').click(); await pc.waitForFunction(`${G}.mode==='race'`); await pc.waitForTimeout(300);
 const m = await centre(pc, '[data-stick="0"] .base');
 await pc.mouse.move(m.x, m.y); await pc.mouse.down(); await pc.mouse.move(m.x - 200, m.y); await log(pc, 'mouse drag left');
 await pc.screenshot({ path: `${out}/4-desktop.png` });

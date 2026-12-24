@@ -1,15 +1,11 @@
 // Deterministic rider + avalanche simulation in track space. No rendering here,
 // so the same code is used by the game and by the passability solver.
 import {
-  LENGTH, HAZARDS, RAILS, DROPS, PADS, CHECKPOINTS, groundY, baseY, halfWidth, railD, railY,
+  LENGTH, TRACK, HAZARDS, HAZARD_FIRST, RAILS, DROPS, PADS, CHECKPOINTS, WALLS, VENTS, groundY, baseY, halfWidth, railD, railY,
+  moveD, isLive, windAt, onIce,
 } from './course.js';
 
 export const STEP = 1 / 120;
-// first hazard to look at for each 10 m of course (hazards are sorted by s)
-const FIRST = Array.from({ length: Math.ceil(LENGTH / 10) + 40 }, (_, k) => {
-  const i = HAZARDS.findIndex(h => h.s >= k * 10 - 4);
-  return i < 0 ? HAZARDS.length : i;
-});
 const GRAVITY = 28;
 const CRUISE = 36;
 const JUMP_V = 9.6;
@@ -38,9 +34,11 @@ function kill(r, cause, ev) {
   ev && ev.push({ type: 'shatter', cause });
 }
 
+// what chases you differs from track to track
 export function avalancheSpeed(r) {
-  let v = 31.5 + 3 * Math.min(1, r.s / LENGTH);
-  if (r.aS > 1780) v += Math.min(4, (r.aS - 1780) * 0.018);
+  const c = TRACK.chase;
+  let v = c.base + c.ramp * Math.min(1, r.s / LENGTH);
+  if (r.aS > c.lateFrom) v += Math.min(c.late, (r.aS - c.lateFrom) * 0.018);
   const gap = r.s - r.aS;
   if (gap > 28) v += (gap - 28) * 0.9;
   return v;
@@ -56,7 +54,7 @@ export function stepRider(r, input, ev, dt = STEP) {
   r.time += dt;
   if (r.dead) {
     r.deadT += dt;
-    r.aS += Math.min(30, avalancheSpeed(r)) * dt;
+    r.aS = r.noChase ? -400 : r.aS + Math.min(30, avalancheSpeed(r)) * dt;
     if (r.deadT > 1.0) { spawn(r); ev && ev.push({ type: 'respawn' }); }
     return;
   }
@@ -76,24 +74,27 @@ export function stepRider(r, input, ev, dt = STEP) {
   if (r.braking) target = 17;
   if (onRail) target += 8;
   if (slipping) target = 23;
+  const ice = r.grounded && !onRail && onIce(r.s);
+  if (ice && !r.braking && !slipping) target += 3;
   const up = onRail ? 22 : r.grounded ? 13 : 3;
   const down = r.braking || slipping ? 27 : r.grounded ? 7 : 2;
   if (r.vs < target) r.vs = Math.min(target, r.vs + up * dt);
   else r.vs = Math.max(target, r.vs - down * dt);
   if (!onRail) r.boost = Math.max(0, r.boost - 3.2 * dt);
-  else r.boost = Math.min(14, r.boost + 7 * dt);
+  else r.boost = Math.min(14, r.boost + TRACK.rail.boost * dt);
   r.topSpeed = Math.max(r.topSpeed, r.vs);
 
   // ---- steering
   const maxLat = r.braking ? 15 : 12.5;
   const steer = Math.max(-1, Math.min(1, input.steer || 0));
-  const acc = (r.grounded ? (r.braking ? 95 : 72) : 40) * dt;
+  const acc = (r.grounded ? (r.braking ? 95 : 72) * (ice ? 0.3 : 1) : 40) * dt;
   const want = slipping ? steer * maxLat * 0.35 + Math.sin(r.time * 9) * 2.5 : steer * maxLat;
   r.vd += Math.max(-acc, Math.min(acc, want - r.vd));
 
   const prevS = r.s, prevY = r.y;
   r.s += r.vs * dt;
   r.d += r.vd * dt;
+  if (!onRail) r.d += windAt(r.s, r.time) * (r.grounded ? 1 : 1.9) * dt;
 
   // ---- jump
   const canJump = r.grounded || onRail || r.coyote > 0;
@@ -127,7 +128,7 @@ export function stepRider(r, input, ev, dt = STEP) {
       r.vd = (rr.d1 - rr.d0) / (rr.s1 - rr.s0) * r.vs;
     }
   } else {
-    const g = groundY(r.s, r.d);
+    const g = groundY(r.s, r.d, r.time);
     if (r.grounded) {
       const predicted = r.y + r.vy * dt - GRAVITY * dt * dt;
       if (g === null || g < predicted - 0.012) {
@@ -178,7 +179,7 @@ export function stepRider(r, input, ev, dt = STEP) {
         if (r.s < rr.s0 || r.s > rr.s1 - 1) continue;
         const ry = railY(rr, r.s);
         const prevRy = railY(rr, prevS);
-        if (Math.abs(r.d - railD(rr, r.s)) < 1.05 && !r.grounded &&
+        if (Math.abs(r.d - railD(rr, r.s)) < TRACK.rail.catch && !r.grounded &&
             prevY >= prevRy - 0.45 && r.y <= ry + 0.3 && r.vy <= (ry - prevRy) / dt + 1.5) {
           r.rail = i; r.y = ry; r.grounded = false; r.slamming = false; r.air = 0; r.holdT = 9; r.grinds++;
           ev && ev.push({ type: 'railOn' });
@@ -193,17 +194,27 @@ export function stepRider(r, input, ev, dt = STEP) {
   if (Math.abs(r.d) > hw + 0.5) return kill(r, 'wall', ev);
   if (Math.abs(r.d) > hw - 0.2) r.vs = Math.max(20, r.vs - 14 * dt);
 
+  // ---- shortcut walls
+  for (const w of WALLS) if (r.s >= w.s0 && r.s < w.s1 && Math.abs(r.d - w.d) < 0.55 && r.y < baseY(r.s) + 2.2) return kill(r, 'divider', ev);
+
   // ---- hazards
-  for (let i = FIRST[Math.max(0, Math.floor(r.s / 10))] || 0; i < HAZARDS.length; i++) {
+  for (let i = HAZARD_FIRST[Math.max(0, Math.floor(r.s / 10))] || 0; i < HAZARDS.length; i++) {
     const h = HAZARDS[i];
-    if (h.s < r.s - 3) continue;
-    if (h.s > r.s + 3) break;
+    if (h.s < r.s - 5) continue;
+    if (h.s > r.s + 5) break;
     const half = h.len / 2 + 0.25;
     if (h.s + half < prevS || h.s - half > r.s) continue;
-    if (Math.abs(r.d - h.d) > h.r * 0.85 + 0.25) continue;
+    if (!isLive(h, r.time) || Math.abs(r.d - moveD(h, r.time)) > h.r * 0.85 + 0.25) continue;
     const gy = baseY(h.s);
     const head = r.y + 1.45;
     if (head > gy + h.y0 && r.y < gy + h.y1) return kill(r, h.type, ev);
+  }
+
+  // ---- steam vents
+  if (r.grounded) for (const v of VENTS) if (Math.abs(r.s - v.s) < 1.8 && Math.abs(r.d - v.d) < v.r) {
+    r.vy = 15; r.grounded = false; r.air = 0; r.coyote = 0; r.holdT = 9; r.takeoff = r.s; r.peakY = r.y; r.y += 0.05;
+    ev && ev.push({ type: 'vent' });
+    break;
   }
 
   // ---- boost pads
@@ -228,8 +239,9 @@ export function stepRider(r, input, ev, dt = STEP) {
     return;
   }
 
-  // ---- avalanche
-  if (r.aHold > 0) r.aHold -= dt;
+  // ---- avalanche (practice runs have none)
+  if (r.noChase) r.aS = -400;
+  else if (r.aHold > 0) r.aHold -= dt;
   else r.aS = Math.max(r.aS + avalancheSpeed(r) * dt, r.s - 46); // never far behind
   if (r.aS >= r.s - 1.5) kill(r, 'avalanche', ev);
 }

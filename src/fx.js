@@ -53,18 +53,24 @@ export function createSnow(scene, count) {
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { time: { value: 0 }, cam: { value: new THREE.Vector3() }, scale: { value: 500 } },
-    vertexShader: `uniform float time; uniform vec3 cam; uniform float scale;
+    uniforms: { time: { value: 0 }, cam: { value: new THREE.Vector3() }, scale: { value: 500 }, tint: { value: new THREE.Color(0xc0d8ff) }, fall: { value: 2 }, wind: { value: 0 }, sizeMul: { value: 1 } },
+    vertexShader: `uniform float time; uniform vec3 cam; uniform float scale, fall, wind, sizeMul;
       void main(){ vec3 p = position;
-        p.y -= time*(2.0 + fract(position.x*7.3)*2.0); p.x += sin(time*0.7 + position.y)*1.2;
+        p.y -= time*fall*(1.0 + fract(position.x*7.3)); p.x += sin(time*0.7 + position.y)*1.2 + time*wind*(0.7 + fract(position.z*5.7)*0.6);
         p = mod(p - cam + 20.0, 40.0) - 20.0 + cam;
         vec4 mv = viewMatrix * vec4(p,1.); gl_Position = projectionMatrix*mv;
-        gl_PointSize = clamp((0.05 + fract(position.z*3.1)*0.07) * scale / -mv.z, 0.0, 9.0); }`,
-    fragmentShader: 'void main(){ float d=length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard; gl_FragColor=vec4(0.75,0.85,1.0,0.75*(1.0-d)); }',
+        gl_PointSize = clamp((0.05 + fract(position.z*3.1)*0.07) * sizeMul * scale / -mv.z, 0.0, 11.0); }`,
+    fragmentShader: 'uniform vec3 tint; void main(){ float d=length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard; gl_FragColor=vec4(tint,0.8*(1.0-d)); }',
   });
   const p = new THREE.Points(geo, mat);
   p.frustumCulled = false;
   scene.add(p);
+  mat.setWeather = w => {
+    const u = mat.uniforms;
+    u.tint.value.setHex(w.color); u.fall.value = w.fall; u.wind.value = w.wind; u.sizeMul.value = w.size;
+    geo.setDrawRange(0, Math.round(count * w.amount));
+    mat.blending = w.glow ? THREE.AdditiveBlending : THREE.NormalBlending; mat.needsUpdate = true;
+  };
   return mat;
 }
 
@@ -114,13 +120,21 @@ export function createGlow(renderer) {
       c += (texture2D(map,v+dir*1.385).rgb + texture2D(map,v-dir*1.385).rgb)*0.316;
       c += (texture2D(map,v+dir*3.231).rgb + texture2D(map,v-dir*3.231).rgb)*0.070;
       gl_FragColor = vec4(c,1.); }`, { map: { value: null }, dir: { value: new THREE.Vector2() } });
-  const comp = make(`uniform sampler2D map; uniform sampler2D b1; uniform sampler2D b2; uniform float strength; varying vec2 v;
-    void main(){ vec3 c = texture2D(map,v).rgb + (texture2D(b1,v).rgb*0.65 + texture2D(b2,v).rgb*0.85)*strength;
+  const comp = make(`uniform sampler2D map; uniform sampler2D b1; uniform sampler2D b2; uniform float strength; uniform float mblur; uniform int split; varying vec2 v;
+    void main(){ vec3 base = texture2D(map,v).rgb;
+      if (mblur > 0.001) { // streak outwards from the middle of each view, leaving it sharp
+        vec2 mid = split == 1 ? vec2(v.x < 0.5 ? 0.25 : 0.75, 0.55) : split == 2 ? vec2(0.5, v.y < 0.5 ? 0.27 : 0.77) : vec2(0.5, 0.55);
+        vec2 ray = (v - mid) * (split > 0 ? 2.0 : 1.0);
+        vec2 st = ray * mblur * smoothstep(0.12, 0.6, length(ray)) * (split > 0 ? 0.5 : 1.0) * 0.012;
+        for (int i = 1; i <= 4; i++) base += texture2D(map, v - st * float(i)).rgb;
+        base /= 5.0;
+      }
+      vec3 c = base + (texture2D(b1,v).rgb*0.65 + texture2D(b2,v).rgb*0.85)*strength;
       vec2 q = v - 0.5; c *= 1.0 - dot(q,q)*0.45;
       c = c / (1.0 + max(c - 0.8, 0.0)*0.55);
       gl_FragColor = vec4(c,1.);
       #include <colorspace_fragment>
-    }`, { map: { value: null }, b1: { value: null }, b2: { value: null }, strength: { value: 1 } });
+    }`, { map: { value: null }, b1: { value: null }, b2: { value: null }, strength: { value: 1 }, mblur: { value: 0 }, split: { value: 0 } });
 
   const opt = { type: THREE.HalfFloatType, depthBuffer: false };
   const main = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 2 });
@@ -141,7 +155,8 @@ export function createGlow(renderer) {
       const hw = Math.max(2, w >> 1), hh = Math.max(2, h >> 1), qw = Math.max(1, w >> 3), qh = Math.max(1, h >> 3);
       half.setSize(hw, hh); halfB.setSize(hw, hh); qA.setSize(qw, qh); qB.setSize(qw, qh);
     },
-    composite() {
+    composite(mblur = 0, split = 0) {
+      comp.uniforms.mblur.value = mblur; comp.uniforms.split.value = split;
       bright.uniforms.map.value = main.texture; pass(bright, halfB);
       blurInto(halfB, half, halfB, w >> 1, h >> 1);
       blur.uniforms.map.value = halfB.texture; blur.uniforms.dir.value.set(0, 0); pass(blur, qA);

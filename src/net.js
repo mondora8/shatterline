@@ -3,9 +3,9 @@
 import { Peer } from 'peerjs';
 
 // the version keeps different builds of the game from being matched with each other
-const LOBBY = 'shatterline-v2-lobby-';
+const LOBBY = 'shatterline-v3-lobby-';
 const SLOTS = 12;
-const ROOM = 'shatterline-v2-room-';
+const ROOM = 'shatterline-v3-room-';
 // no letters and digits that are easy to mistake for each other
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const CODE_LENGTH = 5;
