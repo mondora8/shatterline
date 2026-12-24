@@ -4,7 +4,7 @@ export default {
   weather: 'Moonlit snowstorm, drifting fog',
   hazardText: 'Falling trees, rolling logs, low branches, hidden rocks, stumps and narrow wooden bridges.',
   special: 'Gaps in the tree line hide shortcuts that save seconds.',
-  chase: { kind: 'storm', label: 'SNOWSTORM', base: 31.8, ramp: 3, lateFrom: 1800, late: 4 },
+  chase: { kind: 'storm', label: 'SNOWSTORM', base: 30.8, ramp: 3, lateFrom: 1800, late: 4 },
   rail: { catch: 1.05, boost: 7 },
   bend: [[22, 140, 0], [8, 61, 2.1]],
   slopes: [[-100, 0.15], [380, 0.17], [760, 0.07], [1100, 0.14], [1480, 0.22], [1900, 0.2]],
@@ -12,6 +12,7 @@ export default {
   checkpoints: [[0, 0], [372, 0], [752, 0], [1090, 0], [1300, 0], [1470, 0], [1900, 0]],
   sections: [[0, 'FOREST ENTRANCE'], [372, 'FALLEN GIANTS'], [752, 'FROZEN LAKE'], [1090, 'ABANDONED VILLAGE'], [1470, 'WOLF RIDGE'], [1900, 'FINAL ESCAPE']],
   tips: [[30, 100, 'The woods hide <b>shortcuts</b>. Look behind the fence lines'], [770, 830, '<b class="cy">Black ice</b>: steer early, you will slide']],
+  fill: { every: 70 }, size: 1,
   build(b) {
     const { crystal: tree, rock, log, arch, gap, rail, kicker, pad, sign, drop, pool: stump } = b;
     // Forest Entrance: winding trail between trunks

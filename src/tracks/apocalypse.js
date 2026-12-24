@@ -4,7 +4,7 @@ export default {
   weather: 'Violent blizzard, crosswinds, poor visibility',
   hazardText: 'Collapsing bridges, huge falling boulders, deep gaps, crosswinds, moving ice, snow slides and cliff turns.',
   special: 'The wind pushes your board, hardest in mid-air.',
-  chase: { kind: 'titan', label: 'AVALANCHE', base: 32.4, ramp: 4.6, lateFrom: 1500, late: 6 },
+  chase: { kind: 'titan', label: 'AVALANCHE', base: 33.2, ramp: 4.8, lateFrom: 1500, late: 6 },
   rail: { catch: 1.15, boost: 8 },
   bend: [[20, 150, 0], [10, 67, 0.9]],
   slopes: [[-100, 0.19], [320, 0.17], [660, 0.2], [1000, 0.16], [1330, 0.19], [1670, 0.24], [2150, 0.2]],
@@ -12,6 +12,7 @@ export default {
   checkpoints: [[0, 0], [318, 0], [656, 0], [990, 0], [1330, 0], [1668, 0], [1990, 0]],
   sections: [[0, "WORLD'S EDGE"], [318, 'DEATH RIDGE'], [656, 'BROKEN SUMMIT'], [990, 'THE ABYSS'], [1330, 'BLIZZARD ZONE'], [1668, 'APOCALYPSE DESCENT'], [1990, 'FINAL LEAP']],
   tips: [[50, 120, 'The <b class="cy">wind</b> pushes you, most of all in the air']],
+  fill: { every: 15, apart: 7 }, size: 1.22,
   build(b) {
     const { crystal: shard, rock, log, arch, gap, rail, kicker, pad, sign, drop, faller, block, pool: drift } = b;
     // World's Edge

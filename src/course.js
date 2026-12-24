@@ -131,6 +131,31 @@ function builder() {
   return b;
 }
 
+// Extra obstacles for the harder mountains, always the same ones in the same places.
+// Never near a chasm, rail, checkpoint, vent or named route, so the track's set
+// pieces stay as designed.
+function fill(b, { fill: { every, from = 90, apart = 11 }, checkpoints }) {
+  const c = b.c;
+  const clear = (s, d) =>
+    !c.gaps.some(g => s > g.s0 - 32 && s < g.s1 + 36) &&
+    !c.rails.some(r => s > r.s0 - 30 && s < r.s1 + 12 && Math.abs(d - (r.d0 + r.d1) / 2) < 3.4 + Math.abs(r.d1 - r.d0) / 2) &&
+    !c.routes.some(r => s > r.s0 - 16 && s < r.s1 + 8 && d > r.d0 - 0.8 && d < r.d1 + 0.8) &&
+    !c.walls.some(w => s > w.s0 - 20 && s < w.s1 + 10) &&
+    !c.vents.some(v => Math.abs(s - v.s - 18) < 34) &&
+    !checkpoints.some(([at]) => s > at - 8 && s < at + 48) &&
+    !c.hazards.some(h => Math.abs(h.s - s) < apart);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let s = from; s < LENGTH - 30; s += every * (0.8 + rnd() * 0.4)) {
+    for (let tries = 0; tries < 8; tries++) {
+      const at = Math.round(s + tries * 3), d = Math.round((rnd() - 0.5) * (halfWidth(at) * 2 - 3) * 2) / 2;
+      if (!clear(at, d)) continue;
+      if (rnd() < 0.6) b.crystal(at, d); else b.rock(at, d, 1.2);
+      break;
+    }
+  }
+}
+
 export function setTrack(id) {
   const def = TRACK_LIST.find(t => t.id === id) || TRACK_LIST[0];
   if (TRACK === def) return def;
@@ -138,6 +163,13 @@ export function setTrack(id) {
   bend = def.bend; curveZero = curve(0); widths = def.widths;
   const b = builder();
   def.build(b);
+  if (def.thin) { // gentler tracks leave out a share of the standing obstacles
+    let n = 0;
+    b.c.hazards = b.c.hazards.filter(h => h.amp || h.fall || (h.type !== 'spike' && h.type !== 'rock') || Math.floor(++n * def.thin) === Math.floor((n - 1) * def.thin));
+  }
+  if (def.fill) fill(b, def);
+  // obstacles are slimmer on the first mountains and broader on the last
+  for (const h of b.c.hazards) if (['spike', 'rock', 'pool', 'block', 'roller', 'burst'].includes(h.type)) h.r *= def.size || 1;
   const c = b.c;
   DROPS = c.drops.sort((x, y) => x.s - y.s);
   buildHeights(def.slopes);

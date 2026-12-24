@@ -21,8 +21,8 @@ const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`
 const KEY = 'shatterline.v1';
 const save = { bests: {}, done: {}, map: 'glacier', unlockAll: false, seen: false, hinted: false, music: 0.6, track: 'mix', sfx: 0.8, shake: true, glow: true, split: 'side', level: 'hard' };
 try { Object.assign(save, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* storage unavailable */ }
-// the courses changed, so older times no longer compare
-if (save.course !== 3) { save.bests = {}; save.done = {}; save.course = 3; delete save.best; }
+// the courses changed, so older times no longer compare (tracks already opened stay open)
+if (save.course !== 4) { if (save.course !== 3) save.done = {}; save.bests = {}; save.course = 4; delete save.best; }
 if (!TRACK_LIST.some(t => t.id === save.map)) save.map = 'glacier';
 // finishing a track opens the next one; practice is open everywhere
 const unlocked = i => i === 0 || save.unlockAll || !!save.done[TRACK_LIST[i - 1].id];

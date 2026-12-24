@@ -13,7 +13,7 @@ for (const id of ids) {
   const p = await b.newPage({ viewport: { width: 640, height: 360 } });
   p.on('pageerror', e => errors.push(`${id}: ${e.message}`));
   p.on('console', m => m.type() === 'error' && errors.push(`${id}: ${m.text()}`));
-  await p.addInitScript(() => localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 3, unlockAll: true })));
+  await p.addInitScript(() => localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 4, unlockAll: true })));
   await p.goto('file://' + new URL('../dist/index.html', import.meta.url).pathname);
   await p.waitForTimeout(800);
   const t0 = Date.now();

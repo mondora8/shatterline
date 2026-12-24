@@ -11,7 +11,7 @@ const open = async name => {
   const c = await b.newContext({ viewport: { width: 640, height: 360 } });
   await c.addInitScript(() => {
     window.SHATTERLINE_PEER = { host: '127.0.0.1', port: 9000, path: '/', secure: false, config: { iceServers: [] } };
-    localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 3, glow: false, unlockAll: true }));
+    localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 4, glow: false, unlockAll: true }));
   });
   const p = await c.newPage();
   p.on('pageerror', e => errors.push(`${name}: ${e.message}`));

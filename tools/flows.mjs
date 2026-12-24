@@ -21,7 +21,7 @@ const txt = (p, s) => p.locator(s).innerText();
 const finish = p => p.evaluate(`(()=>{const g=${G};for(const q of g.players.slice(0,2)){Object.assign(q.sim,{s:2296,d:0,cp:6,dead:false,grounded:false,vy:0,y:1e4,noChase:true})}g.advance(5)})()`);
 
 // a new player: only the first mountain is open
-const p = await open({ viewport: { width: 1280, height: 720 } }, { seen: true, course: 3 });
+const p = await open({ viewport: { width: 1280, height: 720 } }, { seen: true, course: 4 });
 await p.locator('#bSolo').click();
 console.log('start screen:', await txt(p, '#tName'), '|', await txt(p, '#tGo'));
 await p.locator('#trackList button').nth(1).click();
@@ -54,7 +54,7 @@ for (let i = 0; i < 5; i++) {
 await p.locator('#tBack').click();
 
 // split screen on every track, both riders keeping their own checkpoint and chase
-const q = await open({ viewport: { width: 1280, height: 720 } }, { seen: true, course: 3, unlockAll: true });
+const q = await open({ viewport: { width: 1280, height: 720 } }, { seen: true, course: 4, unlockAll: true });
 for (const id of ids) {
   const r = await q.evaluate(`(()=>{const g=${G};g.freeze();g.start('versus',null,'${id}');g.advance(2.2);
     const [a,c]=g.players;const cps=a.sim;
@@ -70,7 +70,7 @@ await q.evaluate(`${G}.start('bots','hard','apocalypse'); ${G}.advance(8)`); awa
 console.log('bots:', await txt(q, '.place'), await txt(q, '.who'));
 
 // phone
-const m = await open({ viewport: { width: 740, height: 340 }, hasTouch: true, isMobile: true }, { seen: true, course: 3 });
+const m = await open({ viewport: { width: 740, height: 340 }, hasTouch: true, isMobile: true }, { seen: true, course: 4 });
 await m.screenshot({ path: `${out}/6-phone-title.png` });
 await m.locator('#bSolo').tap(); await m.waitForTimeout(500); await m.screenshot({ path: `${out}/7-phone-tracks.png` });
 await m.locator('#trackList button').nth(4).tap(); await m.waitForTimeout(500); await m.screenshot({ path: `${out}/8-phone-locked.png` });

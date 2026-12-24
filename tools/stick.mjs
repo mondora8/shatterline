@@ -7,7 +7,7 @@ const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-un
 const G = 'window.__shatterline', errors = [];
 const open = async o => {
   const c = await b.newContext(o);
-  await c.addInitScript(() => localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 3 })));
+  await c.addInitScript(() => localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 4 })));
   const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message));
   await p.goto(url); await p.waitForTimeout(1200);
   return p;

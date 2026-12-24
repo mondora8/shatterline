@@ -4,7 +4,7 @@ export default {
   weather: 'Ash fall, rising embers, smoke',
   hazardText: 'Falling and exploding rocks, lava pools, collapsing platforms, steam blasts and crumbling bridges.',
   special: 'Steam vents launch you into the air.',
-  chase: { kind: 'eruption', label: 'ERUPTION', base: 32, ramp: 3.2, lateFrom: 1700, late: 4.5 },
+  chase: { kind: 'eruption', label: 'ERUPTION', base: 31.8, ramp: 3.2, lateFrom: 1700, late: 4.5 },
   rail: { catch: 1.05, boost: 7 },
   bend: [[14, 165, 0], [9, 97, 0.6]],
   slopes: [[-100, 0.18], [340, 0.16], [720, 0.19], [1100, 0.15], [1520, 0.2], [1920, 0.23]],
@@ -12,6 +12,8 @@ export default {
   checkpoints: [[0, 0], [340, 0], [716, 0], [1100, 0], [1330, 0], [1516, 0], [1916, 0]],
   sections: [[0, 'ASHEN SUMMIT'], [340, 'LAVA RIDGE'], [716, 'CRACKING GLACIER'], [1100, 'VOLCANIC TUNNELS'], [1516, 'ERUPTION ZONE'], [1916, 'INFERNO DESCENT']],
   tips: [[96, 140, 'Ride over a <b>steam vent</b> to be launched']],
+  fill: { every: 26, apart: 8 },
+  size: 1.16,
   build(b) {
     const { crystal: shard, rock, log, arch, gap, rail, kicker, pad, sign, drop, pool: lava, vent, burst, faller } = b;
     // Ashen Summit

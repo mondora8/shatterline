@@ -4,7 +4,7 @@ export default {
   weather: 'Urban whiteout flurries, neon haze',
   hazardText: 'Sliding traffic barriers, falling signs, moving platforms, collapsing rooftops and laser gates.',
   special: 'Magnetic rails catch from further out. Hop between them.',
-  chase: { kind: 'machine', label: 'SNOW PLOW', base: 32.4, ramp: 3.2, lateFrom: 1750, late: 4.5 },
+  chase: { kind: 'machine', label: 'SNOW PLOW', base: 32.6, ramp: 3.4, lateFrom: 1750, late: 4.5 },
   rail: { catch: 1.9, boost: 8 },
   bend: [[10, 210, 0], [5, 77, 2.6]],
   slopes: [[-100, 0.15], [360, 0.17], [760, 0.12], [1150, 0.14], [1520, 0.18], [1900, 0.17]],
@@ -12,6 +12,8 @@ export default {
   checkpoints: [[0, 0], [356, 0], [748, -2], [1128, 0], [1320, 0], [1512, 0], [1896, 0]],
   sections: [[0, 'CITY ENTRANCE'], [356, 'NEON HIGHWAY'], [748, 'ROOFTOP RUSH'], [1128, 'SKY RAIL DISTRICT'], [1512, 'FROZEN METRO'], [1896, 'SKYLINE FINALE']],
   tips: [[1140, 1180, '<b class="cy">Magnetic rails</b>: jump between them']],
+  fill: { every: 34 },
+  size: 1.15,
   build(b) {
     const { crystal: post, rock: car, log: barrier, arch, gap, rail, kicker, pad, sign, drop, block, laser, faller, fallLog } = b;
     // City Entrance
