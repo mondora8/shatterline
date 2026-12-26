@@ -38,3 +38,9 @@ shortcut, route and full run by searching the real physics; `node tools/audit.mj
 checks the data; `tools/tracks.mjs`, `flows.mjs`, `stick.mjs` and `online.mjs` drive
 the built game in a headless browser.
 
+
+## Android app
+
+`node build.mjs && sh android/build.sh` wraps the built page in a full-screen WebView and
+writes `android/out/Shatterline.apk`. The script lists the packages it needs. The signing
+key is not in this repository: point `SHATTERLINE_KEYSTORE` and `SHATTERLINE_KEYPASS` at yours.
