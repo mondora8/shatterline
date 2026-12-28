@@ -30,6 +30,9 @@ await versus(B); await B.locator('#oQuick').click();
 await Promise.all([wait(A, `${G}.mode==='race'`), wait(B, `${G}.mode==='race'`)]);
 console.log('matched. A', JSON.stringify(await state(A)), '\n         B', JSON.stringify(await state(B)));
 await A.waitForTimeout(700);
+const panes = async p => p.evaluate(`JSON.stringify({hud:document.getElementById('hud').className,halves:[...document.querySelectorAll('#hud .pane')].map(e=>e.innerText.replace(/\\s+/g,' ')),chase:${G}.players.slice(0,2).map(p=>Math.round(p.sim.s-p.sim.aS))})`);
+console.log('A sees', await panes(A), '\nB sees', await panes(B));
+await Promise.all([A.screenshot({ path: `${out}/a-split.png` }), B.screenshot({ path: `${out}/b-split.png` })]);
 console.log('riding. A', JSON.stringify(await state(A)), '\n        B', JSON.stringify(await state(B)));
 // A third player must not be dropped into the running race
 const C = await open('C'); await versus(C); await C.locator('#oQuick').click(); await C.waitForTimeout(6000);
@@ -61,6 +64,7 @@ await A.locator('#rAgain').click(); await B.locator('#rAgain').click();
 await Promise.all([wait(A, `${G}.mode==='race'`), wait(B, `${G}.mode==='race'`)]);
 console.log('rematched');
 await B.close(); await A.waitForTimeout(11000);
+console.log('one view again:', await panes(A)); await A.screenshot({ path: `${out}/a-alone.png` });
 console.log('after B left:', JSON.stringify(await state(A)), '|', await A.evaluate(`document.querySelector('.place').textContent`));
 
 // ---- private room: wrong code, right code, a third rider, then a rematch

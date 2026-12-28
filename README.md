@@ -13,7 +13,7 @@ A one-hit 3D snowboard racer: five mountains, each with something behind you.
 - `src/world.js` course mesh and the chasers
 - `src/bot.js` the four AI riders (`node tools/bots.mjs 10` races them headless)
 - `src/music.js` the amapiano, afrobeats and synthwave instrumentals (`node tools/music.mjs out` renders them to WAV)
-- `src/net.js` online versus: matchmaking and the browser-to-browser link (PeerJS)
+- `src/net.js` online versus: matchmaking and the browser-to-browser link (PeerJS); the race is shown split, you and your rival
 - `src/banana.js` banana pickups, throws and peels
 - `src/main.js` modes, menus, camera, HUD
 

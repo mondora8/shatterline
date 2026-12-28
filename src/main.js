@@ -108,6 +108,9 @@ let room = null, round = 0, meReady = false, theyReady = false;
 const send = m => match?.send({ ...m, round });
 const chasing = () => kind !== 'practice';
 const humans = () => (versus ? 2 : 1);
+// an online race is split too: your run in one half, your rival's in the other
+const duel = () => kind === 'online' && !alone;
+const panes = () => (versus || duel() ? 2 : 1);
 const racers = () => (kind === 'bots' ? 5 : kind === 'online' ? (alone ? 1 : 2) : humans());
 const riders = () => players.slice(0, racers());
 
@@ -124,7 +127,7 @@ function makeTag(text, color) {
   return tag;
 }
 const nameTags = ROSTER.map((who, i) => makeTag(who.name, PALETTES[i + 1].board));
-const rivalTag = makeTag('RIVAL', PALETTES[1].board);
+const rivalTag = makeTag('RIVAL', PALETTES[1].board), youTag = makeTag('YOU', PALETTES[0].board);
 const nameOf = p => (p.bot ? p.bot.name : p.remote ? 'RIVAL' : 'YOU');
 const ordinal = n => `${n}${['st', 'nd', 'rd'][n - 1] || 'th'}`;
 // finished riders by time, then everyone else by distance
@@ -160,28 +163,31 @@ function resetRace() {
   powder.clear(); sparks.clear();
   acc = 0; winner = -1; endTimer = 0; ending = false;
   nameTags.forEach(t => { t.visible = false; });
-  rivalTag.visible = false;
+  rivalTag.visible = youTag.visible = false;
   bananas.reset(players, kind !== 'solo' && kind !== 'practice');
 }
 
 // ---------------------------------------------------------------- HUD
+const hudClass = () => (panes() > 1 ? `versus ${splitMode()}` : '');
 function buildHud() {
   const hud = $('hud');
   hud.innerHTML = '';
-  hud.className = versus ? `versus ${splitMode()}` : '';
-  players.slice(0, humans()).forEach(p => {
+  hud.className = hudClass();
+  players.forEach(p => { p.hud = null; });
+  players.slice(0, panes()).forEach(p => {
+    const others = kind === 'bots' || kind === 'online' ? players.slice(0, racers()).filter(q => q !== p) : [];
     const el = document.createElement('div');
     el.className = `pane p${p.i + 1}`;
     el.innerHTML = `<div class="danger"></div><div class="flash"></div>
-      <div class="top"><div class="left"><b class="who">${versus ? 'PLAYER ' + (p.i + 1) : kind === 'bots' ? 'VS 4 BOTS · ' + LEVELS[save.level].label : kind === 'online' ? 'ONLINE RACE' : kind === 'practice' ? 'PRACTICE' : 'TIME TRIAL'}</b><span class="sec"></span></div>
+      <div class="top"><div class="left"><b class="who">${versus ? 'PLAYER ' + (p.i + 1) : kind === 'bots' ? 'VS 4 BOTS · ' + LEVELS[save.level].label : kind === 'online' ? (p.remote ? 'RIVAL' : 'YOU') : kind === 'practice' ? 'PRACTICE' : 'TIME TRIAL'}</b><span class="sec"></span></div>
       <div class="mid"><div class="time"></div><div class="place"></div></div><div class="right"><span class="spd"></span><span class="deaths"></span><span class="ban"></span></div></div>
       <div class="msg"></div><div class="hint"></div>
-      <div class="bottom"><span class="gap"></span><div class="bar"><i class="ava"></i>${ROSTER.slice(0, kind === 'bots' ? 4 : kind === 'online' ? 1 : 0).map((_, i) => `<i class="rival" style="background:#${PALETTES[i + 1].board.toString(16).padStart(6, '0')}"></i>`).join('')}<i class="dot"></i></div><span class="togo"></span></div>`;
+      <div class="bottom"><span class="gap"></span><div class="bar"><i class="ava"></i>${others.map(q => `<i class="rival" style="background:#${PALETTES[q.i].board.toString(16).padStart(6, '0')}"></i>`).join('')}<i class="dot"></i></div><span class="togo"></span></div>`;
     hud.appendChild(el);
     p.hud = Object.fromEntries(['danger', 'flash', 'sec', 'time', 'spd', 'deaths', 'msg', 'hint', 'gap', 'ava', 'dot', 'togo', 'ban'].map(k => [k, el.querySelector('.' + k)]));
     p.hud.el = el;
     p.hud.place = el.querySelector('.place');
-    p.hud.rivals = [...el.querySelectorAll('.rival')];
+    p.hud.rivals = [...el.querySelectorAll('.rival')].map((dot, i) => ({ dot, who: others[i] }));
   });
 }
 
@@ -200,7 +206,7 @@ const CAUSES = {
   city: { spike: 'steel pylon', rock: 'stalled traffic', log: 'barrier', arch: 'sign gantry', block: 'moving barrier', roller: 'rolling pipe', laser: 'laser gate', wall: 'off the street', fall: 'the long drop' },
   apocalypse: { spike: 'ice spire', rock: 'boulder', log: 'ice beam', block: 'moving ice', pool: 'snow slide', wall: 'the cliff', fall: 'the abyss' },
 };
-const causeText = c => CAUSES[TRACK.id][c] || BASE[c] || '';
+const causeText = c => (Object.hasOwn(CAUSES[TRACK.id], c) ? CAUSES[TRACK.id][c] : Object.hasOwn(BASE, c) ? BASE[c] : '');
 
 function hintFor(p) {
   const s = p.sim.s, dev = input.device;
@@ -227,7 +233,7 @@ function updateHud(p, dt) {
   while (sec + 1 < SECTIONS.length && r.s >= SECTIONS[sec + 1][0]) sec++;
   h.sec.textContent = SECTIONS[sec][1];
   const gap = Math.max(0, r.s - r.aS);
-  h.gap.textContent = chasing() ? `${TRACK.chase.label} ${Math.round(gap)} m` : 'NO CHASE';
+  h.gap.textContent = r.aS < -300 && chasing() ? '' : chasing() ? `${TRACK.chase.label} ${Math.round(gap)} m` : 'NO CHASE';
   h.gap.classList.toggle('hot', chasing() && gap < 22);
   h.dot.style.left = `${clamp(r.s / LENGTH, 0, 1) * 100}%`;
   h.ava.style.width = `${clamp(r.aS / LENGTH, 0, 1) * 100}%`;
@@ -235,17 +241,17 @@ function updateHud(p, dt) {
   const danger = r.finished || !chasing() ? 0 : r.dead ? (r.cause === 'avalanche' ? 1 : 0) : clamp((30 - gap) / 24, 0, 1);
   p.danger = danger;
   h.danger.style.opacity = Math.min(1, danger * 1.25) * (0.8 + Math.sin(clock * 9) * 0.2);
-  h.ban.textContent = kind === 'solo' || kind === 'practice' ? '' : `🍌 ${bananas.ammo(p)}`;
+  h.ban.textContent = kind === 'solo' || kind === 'practice' || p.remote ? '' : `🍌 ${bananas.ammo(p)}`;
   if (kind === 'bots' || kind === 'online') {
     const place = standings().indexOf(p) + 1;
     h.place.textContent = `${ordinal(place)} / ${racers()}`;
-    h.rivals.forEach((dot, i) => { dot.style.left = `${clamp(players[i + 1].sim.s / LENGTH, 0, 1) * 100}%`; dot.hidden = i + 1 >= racers(); });
+    h.rivals.forEach(({ dot, who }) => { dot.style.left = `${clamp(who.sim.s / LENGTH, 0, 1) * 100}%`; dot.hidden = who.i >= racers(); });
   }
   p.toast -= dt;
   if (p.toast <= 0) h.msg.className = 'msg';
-  const hint = mode === 'race' && !r.dead ? hintFor(p) : '';
+  const hint = mode === 'race' && !r.dead && !p.remote ? hintFor(p) : '';
   if (h.hint.dataset.t !== hint) { h.hint.dataset.t = hint; h.hint.innerHTML = hint; h.hint.classList.toggle('show', !!hint); }
-  if (danger > 0.35 && !r.dead && mode === 'race') {
+  if (danger > 0.35 && !r.dead && mode === 'race' && !p.remote) {
     p.beat -= dt;
     if (p.beat <= 0) { audio.play('beat'); p.beat = 1.0 - danger * 0.55; }
   }
@@ -280,7 +286,7 @@ function handleBot(p, e) {
 // what the other player's copy of this rider needs in order to animate the same way
 const SHOWN = ['vent', 'jump', 'land', 'shatter', 'respawn', 'slamStart', 'railOn', 'railOff'];
 const netState = r => ({
-  s: r.s, d: r.d, y: r.y, vs: r.vs, vd: r.vd, vy: r.vy, time: r.time, deaths: r.deaths, slip: r.slip, rail: r.rail,
+  s: r.s, d: r.d, y: r.y, aS: r.aS, vs: r.vs, vd: r.vd, vy: r.vy, time: r.time, deaths: r.deaths, slip: r.slip, rail: r.rail,
   grounded: r.grounded, slamming: r.slamming, braking: r.braking, dead: r.dead, finished: r.finished, finishTime: r.finishTime,
 });
 
@@ -401,13 +407,14 @@ const bananas = createBananas(scene, {
 function applyState(p, n) {
   if (!n) return;
   const to = {};
-  for (const k of ['s', 'd', 'y', 'vs', 'vd', 'vy', 'time', 'deaths', 'slip', 'rail', 'finishTime']) if (Number.isFinite(n[k])) to[k] = n[k];
+  for (const k of ['s', 'd', 'y', 'aS', 'vs', 'vd', 'vy', 'time', 'deaths', 'slip', 'rail', 'finishTime']) if (Number.isFinite(n[k])) to[k] = n[k];
   for (const k of ['grounded', 'slamming', 'braking', 'dead', 'finished']) to[k] = n[k] === true;
   to.rail = Number.isInteger(to.rail) && to.rail >= 0 && to.rail < RAILS.length ? to.rail : -1;
   const r = p.sim, was = r.slip, done = r.finished;
   p.net = { ...p.net, ...to }; p.netAge = 0;
   for (const k of ['vs', 'vd', 'vy', 'time', 'deaths', 'slip', 'rail', 'grounded', 'slamming', 'braking', 'dead', 'finished', 'finishTime']) if (k in p.net) r[k] = p.net[k];
   if (r.slip > 0 && !(was > 0) && nearPlayer(p)) toast(players[0], 'RIVAL SLIPPED', 0.9, 'lime');
+  if (r.finished && !done) toast(p, 'FINISH', 3, 'gold');
   if (r.finished && !done && !players[0].sim.finished) { audio.play('checkpoint'); toast(players[0], 'RIVAL FINISHED<small>ride it home</small>', 2.4, 'gold'); }
 }
 
@@ -419,6 +426,12 @@ function remoteStep(p) {
   const moving = !r.dead && !r.finished;
   p.netAge += STEP;
   const age = moving ? Math.min(p.netAge, 0.3) : 0;
+  // their avalanche; a rival on an older version of the game does not report one
+  if (n.aS === undefined) r.aS = -400;
+  else {
+    const aS = n.aS + (moving ? TRACK.chase.base * age : 0);
+    r.aS = Math.abs(aS - r.aS) > 8 ? aS : r.aS + (aS - r.aS) * 0.07;
+  }
   if (moving) { r.time += STEP; r.slip -= STEP; r.s += r.vs * STEP; }
   const s = n.s + n.vs * age, d = n.d + n.vd * age, y = n.y + n.vy * Math.min(age, 0.1);
   if (Math.abs(s - r.s) > 8) { r.s = s; r.d = d; r.y = y; snapshot(p); }
@@ -451,7 +464,13 @@ function onNet(m) {
     const e = m.e;
     if (!e || !SHOWN.includes(e.type)) return;
     if (p.net) { p.sim.s = p.net.s; p.sim.d = p.net.d; p.sim.y = p.net.y; }
-    if (e.type === 'respawn') snapshot(p);
+    if (e.type === 'respawn') { snapshot(p); p.camD = p.sim.d; p.camY = 2.7; }
+    else if (e.type === 'shatter') {
+      p.shake = 0.8; toast(p, `SHATTERED<small>${causeText(String(e.cause))}</small>`, 1.0, 'red');
+      p.hud?.flash.animate([{ opacity: 0.75 }, { opacity: 0 }], { duration: 420, easing: 'ease-out' });
+    } else if (e.type === 'railOn') toast(p, 'GRIND', 0.8, 'cy');
+    else if (e.type === 'vent') toast(p, 'LAUNCH', 0.8, 'cy');
+    else if (e.type === 'land' && e.big === true) { p.kick = 1; toast(p, 'SLAM BOOST', 1, 'lime'); }
     p.model.event({ type: e.type, cause: String(e.cause || ''), impact: +e.impact || 0, air: +e.air || 0, big: e.big === true }, p.sim);
   } else if (m.t === 'banana' && performance.now() - lastBanana > 600) {
     lastBanana = performance.now();
@@ -486,7 +505,9 @@ function rivalLeft() {
   }
   if (kind !== 'online' || alone) return;
   alone = true;
-  players[1].model.setVisible(false); rivalTag.visible = false;
+  players[1].model.setVisible(false); rivalTag.visible = youTag.visible = false;
+  // your run takes the whole screen again
+  players[1].hud?.el.remove(); players[1].hud = null; $('hud').className = hudClass(); $('touch').classList.remove('duel');
   toast(players[0], 'RIVAL LEFT<small>finish the run</small>', 2.4, 'cy');
   $('rAgain').textContent = room ? 'NEW ROOM' : 'NEW MATCH';
   if (mode === 'results') renderOnlineResults();
@@ -551,7 +572,7 @@ function resize() {
   checkRotate();
 }
 function views() {
-  if (!versus || mode === 'title') return [[0, 0, W, H]];
+  if (panes() < 2 || ['title', 'howto', 'lobby', 'tracks'].includes(mode)) return [[0, 0, W, H]];
   return splitMode() === 'side'
     ? [[0, 0, Math.floor(W / 2) - 1, H], [Math.floor(W / 2) + 1, 0, W - Math.floor(W / 2) - 1, H]]
     : [[0, Math.floor(H / 2) + 1, W, H - Math.floor(H / 2) - 1], [0, 0, W, Math.floor(H / 2) - 1]];
@@ -588,6 +609,18 @@ function aimCamera(p, dt) {
     cam.position.y += (Math.random() - 0.5) * k * 0.5;
     cam.rotateZ((Math.random() - 0.5) * k * 0.035 - (r.dead ? 0 : r.vd * 0.0035));
   }
+}
+
+// is this rider between the camera and the one it follows?
+const blocks = (v, me) => v.s < me.s - 0.6 && v.s > me.s - 8 && Math.abs(v.d - me.d) < 2;
+// each half of an online race labels the other rider, and keeps them out of its camera's way
+function dressDuel(i) {
+  const other = players[1 - i], v = other.view, me = players[i].view, tag = i ? youTag : rivalTag;
+  const blocking = blocks(v, me);
+  tag.position.set(centerX(v.s) + v.d, v.y + 2.25, -v.s);
+  tag.visible = !other.sim.dead && !blocking && Math.abs(v.s - me.s) < 90;
+  const unveil = blocking && !other.sim.dead ? other.model.veil() : null;
+  return () => { tag.visible = false; unveil?.(); };
 }
 
 let orbit = 0;
@@ -700,10 +733,10 @@ function tick(dt) {
     const v = lerped(p, alpha);
     const g = r.rail >= 0 ? v.y : groundY(v.s, v.d, r.time);
     p.model.update(v, dt, clock, p.input, g);
-    if (p.bot || p.remote) {
-      const me = players[0].view, tag = p.remote ? rivalTag : nameTags[i - 1];
+    if (p.bot) {
+      const me = players[0].view, tag = nameTags[i - 1];
       // a rival between the camera and you would hide the hazards
-      const blocking = v.s < me.s - 0.6 && v.s > me.s - 8 && Math.abs(v.d - me.d) < 2;
+      const blocking = blocks(v, me);
       if (blocking && !r.dead) p.model.setVisible(false);
       tag.visible = !r.dead && !blocking && Math.abs(v.s - me.s) < 90;
       tag.position.set(centerX(v.s) + v.d, v.y + 2.25, -v.s);
@@ -727,7 +760,7 @@ function render(dt) {
     const p = players[i], cam = p.cam;
     if (mode === 'tracks') previewCamera(dt);
     else if (mode === 'title' || mode === 'howto' || mode === 'lobby') titleCamera(dt);
-    else if (mode !== 'paused' && mode !== 'rotate') aimCamera(p, dt);
+    else if ((mode !== 'paused' || kind === 'online') && mode !== 'rotate') aimCamera(p, dt);
     if (inspect) {
       const v = p.view, x0 = centerX(v.s) + v.d;
       cam.position.set(x0 + inspect[0], v.y + inspect[1], -v.s + inspect[2]);
@@ -760,7 +793,9 @@ function render(dt) {
       renderer.setRenderTarget(null);
       renderer.setViewport(x, y, w, h); renderer.setScissor(x, y, w, h);
     }
+    const undress = duel() && list.length > 1 ? dressDuel(i) : null;
     renderer.render(scene, cam);
+    undress?.();
   });
   if (target) {
     target.scissorTest = false;
@@ -819,7 +854,7 @@ function begin() {
   mode = 'count'; countdown = 1.8;
   $('count').textContent = '3'; audio.play('count'); playTrack(); mixTurn++; audio.setPlaying(true);
   buildHud();
-  $('touch').className = `${versus ? 'versus' : ''} ${kind === 'solo' || kind === 'practice' ? 'nobanana' : ''}`;
+  $('touch').className = `${versus ? 'versus' : duel() ? 'duel' : ''} ${kind === 'solo' || kind === 'practice' ? 'nobanana' : ''}`;
   $('pRestart').hidden = kind === 'online';
   $('rAgain').textContent = kind !== 'online' ? 'RIDE AGAIN' : room ? 'REMATCH' : 'NEW MATCH';
   input.clear();
@@ -1097,7 +1132,7 @@ click('setTrack', () => {
 });
 click('setShake', () => { save.shake = !save.shake; syncSettings(); });
 click('setGlow', () => { save.glow = glowOff ? true : !save.glow; glowOff = false; slow = 0; syncSettings(); });
-click('setSplit', () => { save.split = save.split === 'side' ? 'stacked' : 'side'; syncSettings(); if (players[0].hud && mode !== 'title') $('hud').className = versus ? `versus ${splitMode()}` : ''; });
+click('setSplit', () => { save.split = save.split === 'side' ? 'stacked' : 'side'; syncSettings(); if (players[0].hud && mode !== 'title') $('hud').className = hudClass(); });
 click('setReset', () => { save.bests = {}; persist(); syncSettings(); });
 click('setUnlock', () => { save.unlockAll = !save.unlockAll; persist(); syncSettings(); });
 for (const [id, k] of [['setMusic', 'music'], ['setSfx', 'sfx']]) $(id).addEventListener('input', e => { save[k] = +e.target.value; audio.init(); audio.setVolumes(save.music, save.sfx); persist(); });
@@ -1121,7 +1156,7 @@ window.__shatterline = {
     replay = () => run.actions[Math.floor(i++ / run.n)] || { steer: 0 };
   },
   // advance the game without drawing, for fast playtests
-  advance(seconds) { for (let t = 0; t < seconds; t += 1 / 60) { tick(1 / 60); if (mode === 'race' || mode === 'results') for (let i = 0; i < humans(); i++) aimCamera(players[i], 1 / 60); } },
+  advance(seconds) { for (let t = 0; t < seconds; t += 1 / 60) { tick(1 / 60); if (mode === 'race' || mode === 'results') for (let i = 0; i < panes(); i++) aimCamera(players[i], 1 / 60); } },
   freeze(on = true) { frozen = on; },
   inspect(offset) { inspect = offset; },
   // draw one frame and report what it cost

@@ -286,6 +286,12 @@ export function createRiderModel(scene, palette) {
       trail.update();
     },
     setVisible(v) { root.visible = scarf.visible = v; shadow.visible = v; },
+    // out of the way for one view only; the returned function puts it back
+    veil() {
+      const parts = [root, scarf, shadow], was = parts.map(o => o.visible);
+      parts.forEach(o => { o.visible = false; });
+      return () => parts.forEach((o, i) => { o.visible = was[i]; });
+    },
   };
 
   function toPos(r, out) { return out.set(centerX(r.s) + r.d, Math.max(r.y, baseY(r.s) - 4), -r.s); }
