@@ -2,7 +2,7 @@
 export default {
   id: 'inferno', name: 'INFERNO PEAK', subtitle: 'THE BURNING MOUNTAIN', difficulty: 'VERY HARD', stars: 4,
   weather: 'Ash fall, rising embers, smoke',
-  hazardText: 'Falling and exploding rocks, lava pools, collapsing platforms, steam blasts and crumbling bridges.',
+  hazardText: 'Lava pools and basalt beams to jump, sliding platforms, steam vents and crumbling bridges.',
   special: 'Steam vents launch you into the air.',
   chase: { kind: 'eruption', label: 'ERUPTION', base: 31.8, ramp: 3.2, lateFrom: 1700, late: 4.5 },
   rail: { catch: 1.05, boost: 7 },

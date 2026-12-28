@@ -2,8 +2,8 @@
 export default {
   id: 'forest', name: 'SHADOWPINE FOREST', subtitle: 'THE DARK WOODS', difficulty: 'HARD+', stars: 3,
   weather: 'Moonlit snowstorm, drifting fog',
-  hazardText: 'Falling trees, rolling logs, low branches, hidden rocks, stumps and narrow wooden bridges.',
-  special: 'Gaps in the tree line hide shortcuts that save seconds.',
+  hazardText: 'Falling trees, rolling logs and stumps to jump, black ice and narrow wooden bridges.',
+  special: 'The edges of the trail hide shortcuts that save seconds.',
   chase: { kind: 'storm', label: 'SNOWSTORM', base: 30.8, ramp: 3, lateFrom: 1800, late: 4 },
   rail: { catch: 1.05, boost: 7 },
   bend: [[22, 140, 0], [8, 61, 2.1]],
@@ -11,7 +11,7 @@ export default {
   widths: [[0, 11], [240, 9], [380, 9.5], [740, 9.5], [800, 13], [1060, 13], [1120, 6.5], [1440, 6.5], [1500, 8], [1880, 8], [1940, 9], [2250, 9], [2300, 13]],
   checkpoints: [[0, 0], [372, 0], [752, 0], [1090, 0], [1300, 0], [1470, 0], [1900, 0]],
   sections: [[0, 'FOREST ENTRANCE'], [372, 'FALLEN GIANTS'], [752, 'FROZEN LAKE'], [1090, 'ABANDONED VILLAGE'], [1470, 'WOLF RIDGE'], [1900, 'FINAL ESCAPE']],
-  tips: [[30, 100, 'The woods hide <b>shortcuts</b>. Look behind the fence lines'], [770, 830, '<b class="cy">Black ice</b>: steer early, you will slide']],
+  tips: [[30, 100, 'The woods hide <b>shortcuts</b>. Look along the edges of the trail'], [770, 830, '<b class="cy">Black ice</b>: steer early, you will slide']],
   fill: { every: 70 }, size: 1,
   build(b) {
     const { crystal: tree, rock, log, arch, gap, rail, kicker, pad, sign, drop, pool: stump } = b;
@@ -20,7 +20,7 @@ export default {
     rock(184, -1); stump(262, 3, 1.3, 2); arch(286); rock(300, -4);
     // shortcut 1: a fenced lane on the right
     b.wall(168, 272, 4.4); pad(190, 6.8); pad(222, 6.8); pad(252, 6.8);
-    b.route('Fence lane, Forest Entrance', 172, 266, 5.2, 8.4, true);
+    b.route('Side lane, Forest Entrance', 172, 266, 5.2, 8.4, true);
     b.signs(40); 
     // Fallen Giants
     log(420, -10, 10); tree(446, -3); tree(446, 5); b.roller(472, 0, 2, 5, 3.0);
@@ -56,6 +56,6 @@ export default {
     tree(2222, -2); rock(2222, 5); b.faller(2246, 2); tree(2268, -5); log(2284, -13, 13);
     // shortcut 2: a fenced lane on the left
     b.wall(2030, 2140, -4.8); pad(2052, -7); pad(2090, -7);
-    b.route('Fence lane, Final Escape', 2036, 2120, -8.6, -5.6, true);
+    b.route('Side lane, Final Escape', 2036, 2120, -8.6, -5.6, true);
   },
 };

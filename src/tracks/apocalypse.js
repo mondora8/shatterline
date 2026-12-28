@@ -2,7 +2,7 @@
 export default {
   id: 'apocalypse', name: 'APOCALYPSE SUMMIT', subtitle: 'THE FINAL RUN', difficulty: 'EXTREME', stars: 5,
   weather: 'Violent blizzard, crosswinds, poor visibility',
-  hazardText: 'Collapsing bridges, huge falling boulders, deep gaps, crosswinds, moving ice, snow slides and cliff turns.',
+  hazardText: 'Ice barriers and deep drifts to jump, collapsing bridges, huge gaps, crosswinds and cliff edges.',
   special: 'The wind pushes your board, hardest in mid-air.',
   chase: { kind: 'titan', label: 'AVALANCHE', base: 33.2, ramp: 4.8, lateFrom: 1500, late: 6 },
   rail: { catch: 1.15, boost: 8 },

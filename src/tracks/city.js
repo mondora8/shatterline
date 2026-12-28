@@ -2,7 +2,7 @@
 export default {
   id: 'city', name: 'ARCTIC NEON CITY', subtitle: 'FROZEN METROPOLIS', difficulty: 'EXPERT', stars: 4,
   weather: 'Urban whiteout flurries, neon haze',
-  hazardText: 'Sliding traffic barriers, falling signs, moving platforms, collapsing rooftops and laser gates.',
+  hazardText: 'Road barriers, falling signs and laser gates to jump, moving platforms and rooftop gaps.',
   special: 'Magnetic rails catch from further out. Hop between them.',
   chase: { kind: 'machine', label: 'SNOW PLOW', base: 32.6, ramp: 3.4, lateFrom: 1750, late: 4.5 },
   rail: { catch: 1.9, boost: 8 },

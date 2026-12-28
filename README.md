@@ -55,7 +55,7 @@ lava, bough, cloud and building pictures (height on top, brightness below).
 | Track | Difficulty | Chase | Its own trick |
 | --- | --- | --- | --- |
 | Neon Glacier | Hard | Avalanche | Rails build speed |
-| Shadowpine Forest | Hard+ | Snowstorm | Shortcuts behind fence lines, black ice |
+| Shadowpine Forest | Hard+ | Snowstorm | Shortcuts along the trail's edges, black ice |
 | Inferno Peak | Very hard | Eruption | Steam vents launch you |
 | Arctic Neon City | Expert | Snow plow | Magnetic rails, laser gates |
 | Apocalypse Summit | Extreme | Avalanche that grows | Crosswinds, whiteout |

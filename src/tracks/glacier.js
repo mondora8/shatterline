@@ -2,7 +2,7 @@
 export default {
   id: 'glacier', name: 'NEON GLACIER', subtitle: 'FROZEN DESCENT', difficulty: 'HARD', stars: 2,
   weather: 'Clear polar night, light snow, aurora',
-  hazardText: 'Falling icicles, cracking ice bridges, snow pits, sliding ice blocks and canyon gaps.',
+  hazardText: 'Fallen ice pillars and snow pits to jump, cracking ice bridges and canyon gaps.',
   special: 'Grinding a neon rail builds extra speed.',
   chase: { kind: 'avalanche', label: 'AVALANCHE', base: 29.5, ramp: 2.5, lateFrom: 1800, late: 3 },
   rail: { catch: 1.6, boost: 7 },

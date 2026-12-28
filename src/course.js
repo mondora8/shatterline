@@ -156,6 +156,10 @@ function fill(b, { fill: { every, from = 90, apart = 11 }, checkpoints }) {
   }
 }
 
+// The only barriers left standing are the ones you clear by jumping. The tracks still list
+// the others (things to steer round or duck under): add a type here to bring it back.
+const JUMPED = ['log', 'roller', 'laser', 'pool'];
+
 export function setTrack(id) {
   const def = TRACK_LIST.find(t => t.id === id) || TRACK_LIST[0];
   if (TRACK === def) return def;
@@ -168,6 +172,9 @@ export function setTrack(id) {
     b.c.hazards = b.c.hazards.filter(h => h.amp || h.fall || (h.type !== 'spike' && h.type !== 'rock') || Math.floor(++n * def.thin) === Math.floor((n - 1) * def.thin));
   }
   if (def.fill) fill(b, def);
+  b.c.hazards = b.c.hazards.filter(h => JUMPED.includes(h.type));
+  b.c.walls = [];
+  b.c.signs = b.c.signs.filter(g => g.kind !== 'low');
   // obstacles are slimmer on the first mountains and broader on the last
   for (const h of b.c.hazards) if (['spike', 'rock', 'pool', 'block', 'roller', 'burst'].includes(h.type)) h.r *= def.size || 1;
   const c = b.c;
