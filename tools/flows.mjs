@@ -22,7 +22,7 @@ const finish = p => p.evaluate(`(()=>{const g=${G};for(const q of g.players.slic
 
 // a new player: only the first mountain is open
 const p = await open({ viewport: { width: 1280, height: 720 } }, { seen: true, course: 4 });
-await p.locator('#bSolo').click();
+await p.locator('#bSolo').click(); await p.locator('#rGo').click();
 console.log('start screen:', await txt(p, '#tName'), '|', await txt(p, '#tGo'));
 await p.locator('#trackList button').nth(1).click();
 console.log('second track:', await txt(p, '#tName'), '|', await txt(p, '#tGo'), '|', await p.locator('#tGo').isDisabled(), '|', (await txt(p, '#tFacts')).split('STATUS')[1].trim());
@@ -38,20 +38,20 @@ await p.locator('#rTracks').click(); await p.locator('#trackList button').nth(1)
 console.log('after finishing 1:', await txt(p, '#tGo'), '| best', (await txt(p, '#tFacts')).includes('none yet') ? 'none' : 'n/a');
 await p.locator('#trackList button').nth(0).click();
 console.log('glacier best shown:', (await txt(p, '#tFacts')).match(/BEST TIME\s+(\S+)/)?.[1]);
-await p.locator('#tBack').click(); await p.reload(); await p.waitForTimeout(800); await p.locator('#bSolo').click(); await p.locator('#trackList button').nth(1).click();
+await p.locator('#tBack').click(); await p.reload(); await p.waitForTimeout(800); await p.locator('#bSolo').click(); await p.locator('#rGo').click(); await p.locator('#trackList button').nth(1).click();
 console.log('after reload:', await txt(p, '#tGo'), '| title said', await txt(p, '#bestline'));
-await p.locator('#tBack').click();
+await p.locator('#tBack').click(); await p.locator('#rBack').click();
 // practice: every track open, no chase, even standing still
-await p.locator('#bPractice').click();
+await p.locator('#bPractice').click(); await p.locator('#rGo').click();
 for (let i = 0; i < 5; i++) {
   await p.locator('#trackList button').nth(i).click(); await p.locator('#tGo').click();
   const r = await p.evaluate(`(()=>{const g=${G};g.freeze();g.advance(2);const a=g.players[0].sim;a.aS=a.s-3;g.advance(0.5);return [g.mode, a.noChase, a.aS, a.cause]})()`);
   await p.waitForTimeout(250);
   console.log('practice', ids[i].padEnd(11), JSON.stringify(r), '|', await txt(p, '.gap'));
   if (i === 2) await p.screenshot({ path: `${out}/3-practice.png` });
-  await p.evaluate(`${G}.freeze(false)`); await p.keyboard.press('Escape'); await p.locator('#pQuit').click(); await p.locator('#bPractice').click();
+  await p.evaluate(`${G}.freeze(false)`); await p.keyboard.press('Escape'); await p.locator('#pQuit').click(); await p.locator('#bPractice').click(); await p.locator('#rGo').click();
 }
-await p.locator('#tBack').click();
+await p.locator('#tBack').click(); await p.locator('#rBack').click();
 
 // split screen on every track, both riders keeping their own checkpoint and chase
 const q = await open({ viewport: { width: 1280, height: 720 } }, { seen: true, course: 4, unlockAll: true });
@@ -72,7 +72,7 @@ console.log('bots:', await txt(q, '.place'), await txt(q, '.who'));
 // phone
 const m = await open({ viewport: { width: 740, height: 340 }, hasTouch: true, isMobile: true }, { seen: true, course: 4 });
 await m.screenshot({ path: `${out}/6-phone-title.png` });
-await m.locator('#bSolo').tap(); await m.waitForTimeout(500); await m.screenshot({ path: `${out}/7-phone-tracks.png` });
+await m.locator('#bSolo').tap(); await m.locator('#rGo').tap(); await m.waitForTimeout(500); await m.screenshot({ path: `${out}/7-phone-tracks.png` });
 await m.locator('#trackList button').nth(4).tap(); await m.waitForTimeout(500); await m.screenshot({ path: `${out}/8-phone-locked.png` });
 await m.locator('#trackList button').nth(0).tap(); await m.locator('#tGo').tap(); await m.waitForTimeout(3000);
 console.log('phone race:', await m.evaluate(`${G}.mode`), '| stick', await m.locator('[data-stick="0"]').isVisible());

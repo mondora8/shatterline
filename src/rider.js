@@ -1,110 +1,30 @@
-// Low-poly snowboarder with IK legs bound to the board, pose blending,
+// Snowboarder: a human body with feet bound to the board, pose blending,
 // a kinematic (never jittering) scarf, shatter shards and a carve trail.
 import * as THREE from 'three';
 import { centerX, centerSlope, baseY } from './course.js';
+import { createBody, facing } from './people.js';
+import { createDeck, STANCE } from './deck.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-export const PALETTES = [
-  { jacket: 0x3457e8, pants: 0x1c2145, scarf: 0xff7a1a, board: 0x3df2ff, helmet: 0xf2f4ff },
-  { jacket: 0xc22fd6, pants: 0x231641, scarf: 0xb6ff3d, board: 0xff4fc3, helmet: 0x2b2f45 },
-  { jacket: 0x19a866, pants: 0x0f2f2a, scarf: 0xffe23d, board: 0x3dff9a, helmet: 0x16302b },
-  { jacket: 0xe0483a, pants: 0x35141c, scarf: 0xffffff, board: 0xffb02e, helmet: 0xffd9b0 },
-  { jacket: 0xdfe6ff, pants: 0x3a4170, scarf: 0xff4466, board: 0xa98bff, helmet: 0x5a3fd0 },
-];
-
-function ik(root, target, l1, l2, pole, outJoint, outEnd) {
-  const dir = target.clone().sub(root);
-  let dist = dir.length();
-  dir.normalize();
-  dist = clamp(dist, Math.abs(l1 - l2) + 0.01, l1 + l2 - 0.001);
-  const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
-  const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
-  const side = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
-  outJoint.copy(root).addScaledVector(dir, a).addScaledVector(side, h);
-  outEnd.copy(root).addScaledVector(dir, dist);
-}
-
-const mat = (color, glow = 0.16) => new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: glow, flatShading: true });
-
-function limb(material, r0, r1) {
-  const g = new THREE.CylinderGeometry(r1, r0, 1, 6, 1);
-  return new THREE.Mesh(g, material);
-}
-function place(mesh, a, b) {
-  mesh.position.copy(a).add(b).multiplyScalar(0.5);
-  const d = b.clone().sub(a);
-  const len = d.length();
-  mesh.quaternion.setFromUnitVectors(UP, d.divideScalar(len || 1));
-  mesh.scale.set(1, len, 1);
-}
-
+// a board on its tail with the base to the viewer: nose up, topsheet away
+const LEANT = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0));
 const basePose = () => ({
   hipX: 0, hipY: 0.72, hipZ: 0, leanX: 0.2, leanZ: 0, twist: 0.5,
   hfx: 0.22, hfy: 0.98, hfz: -0.66, hbx: 0.16, hby: 0.92, hbz: 0.56,
   yaw: 0, roll: 0, pitch: 0, look: 0,
 });
 
-export function createRiderModel(scene, palette) {
+export function createRiderModel(scene, castShadow) {
   const root = new THREE.Group();
   const board = new THREE.Group();
   board.rotation.order = 'YXZ';
   root.add(board);
   scene.add(root);
-
-  const mJacket = mat(palette.jacket, 0.25), mPants = mat(palette.pants), mBoot = mat(0x11142a, 0.05);
-  const mSkin = mat(0xe8b08a), mHelmet = mat(palette.helmet, 0.2), mGlove = mat(0x0f1230);
-  const mBoard = new THREE.MeshBasicMaterial({ color: new THREE.Color(palette.board).multiplyScalar(1.3) });
-
-  // board deck with upturned nose and tail
-  const deck = new THREE.Group();
-  const mid = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.05, 1.22), mat(0x1a1f3d));
-  mid.position.y = 0.03;
-  deck.add(mid);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.02, 1.2), mBoard);
-  stripe.position.y = 0.012;
-  deck.add(stripe);
-  for (const e of [-1, 1]) {
-    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.045, 8, 1, false, e < 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI), mBoard);
-    tip.scale.z = 1.3;
-    tip.rotation.x = e < 0 ? 0.35 : -0.35;
-    tip.position.set(0, 0.065, e * 0.67);
-    deck.add(tip);
-  }
-  board.add(deck);
-
-  const boots = [-1, 1].map(e => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.17, 0.17), mBoot);
-    b.position.set(0.01, 0.14, e * 0.29);
-    b.rotation.y = -e * 0.2;
-    board.add(b);
-    return b;
-  });
-
-  const thighs = [0, 1].map(() => limb(mPants, 0.125, 0.09));
-  const shins = [0, 1].map(() => limb(mPants, 0.095, 0.078));
-  const uppers = [0, 1].map(() => limb(mJacket, 0.09, 0.07));
-  const fores = [0, 1].map(() => limb(mJacket, 0.072, 0.062));
-  const hands = [0, 1].map(() => new THREE.Mesh(new THREE.IcosahedronGeometry(0.075, 0), mGlove));
-  const knees = [0, 1].map(() => new THREE.Mesh(new THREE.IcosahedronGeometry(0.095, 0), mPants));
-  const elbows = [0, 1].map(() => new THREE.Mesh(new THREE.IcosahedronGeometry(0.072, 0), mJacket));
-  board.add(...thighs, ...shins, ...uppers, ...fores, ...hands, ...knees, ...elbows);
-
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.17, 0.56, 6), mJacket);
-  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.15, 0.2, 6), mPants);
-  const head = new THREE.Group();
-  head.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.155, 0), mSkin));
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.175, 7, 4, 0, Math.PI * 2, 0, Math.PI * 0.58), mHelmet);
-  helmet.position.y = 0.025;
-  const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.075, 0.08), mBoard);
-  goggles.position.set(0, 0.02, -0.13);
-  head.add(helmet, goggles);
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.055, 4, 7), mat(palette.scarf, 0.7));
-  collar.rotation.x = Math.PI / 2;
-  board.add(torso, pelvis, head, collar);
+  let who = null, body = null, deck = null;
 
   // scarf ribbon
   const SEG = 20;
@@ -114,7 +34,7 @@ export function createRiderModel(scene, palette) {
   const idx = [];
   for (let i = 0; i < SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   scarfGeo.setIndex(idx);
-  const scarf = new THREE.Mesh(scarfGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(palette.scarf).multiplyScalar(1.35), side: THREE.DoubleSide }));
+  const scarf = new THREE.Mesh(scarfGeo, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }));
   scarf.frustumCulled = false;
   scene.add(scarf);
 
@@ -123,8 +43,8 @@ export function createRiderModel(scene, palette) {
   shadow.rotation.x = -Math.PI / 2 - Math.atan(0.16);
   scene.add(shadow);
 
-  const shards = createShards(scene, palette);
-  const trail = createTrail(scene, palette);
+  const shards = createShards(scene);
+  const trail = createTrail(scene);
 
   const pose = basePose();
   let landSpring = 0, landVel = 0, scarfVd = 0, scarfVy = 0, popT = 9, phase = 0, wasDead = false;
@@ -133,6 +53,42 @@ export function createRiderModel(scene, palette) {
 
   return {
     root, neck,
+    get who() { return who; },
+    // become another rider: body, clothes, board and colours
+    wear(next) {
+      if (who === next) return;
+      body?.dispose(); if (deck) { deck.removeFromParent(); deck.userData.dispose(); }
+      who = next;
+      body = createBody(who.id, castShadow); deck = createDeck(who);
+      if (castShadow) deck.traverse(o => { o.castShadow = !!o.isMesh; });
+      board.add(body.group, deck);
+      scarf.material.color.setHex(who.scarf); scarf.material.emissive.setHex(who.scarf); scarf.material.emissiveIntensity = 0.3;
+      shards.tint([...who.shard, who.tag, 0xbfe9ff, 0xffffff]); trail.tint(who.tag);
+    },
+    get ready() { return body.ready; },
+    get rig() { return body.rig; },
+    setFar(on) { body?.setFar(on); },
+
+    // on show in the rider select: off the board, standing it up beside them
+    stand(at, turn, time) {
+      root.visible = shadow.visible = true; scarf.visible = false;
+      root.position.copy(at); root.rotation.set(0, turn, 0); board.rotation.set(0, 0, 0);
+      deck.position.set(0.1, 0.78, -0.56); deck.quaternion.setFromRotationMatrix(LEANT);
+      const breath = Math.sin(time * 1.5), sway = Math.sin(time * 0.55);
+      const up = V(-0.02 + breath * 0.004, 1, 0.03 + sway * 0.012);
+      const chest = facing(up, V(1, 0, -0.10 + sway * 0.03));
+      const toe = [V(1, 0, -0.3).normalize(), V(1, 0, 0.42).normalize()];
+      body.pose({
+        hips: V(0, body.legs + body.ankle - 0.012 - Math.abs(sway) * 0.002, -0.022 + sway * 0.006),
+        pelvis: facing(V(0, 1, -0.045), V(1, 0, -0.04)), chest,
+        head: facing(V(0, 1, 0.02 * sway), V(1, 0.02 + breath * 0.008, -0.06 + Math.sin(time * 0.42) * 0.16)),
+        sides: [
+          { ankle: V(0.02, body.ankle, -0.135), toe: toe[0], knee: V(1, 0, -0.1), hand: V(0.13, 1.10 * body.legs / 0.82, -0.45), elbow: V(-0.5, -0.8, -0.5) },
+          { ankle: V(-0.03, body.ankle, 0.15), toe: toe[1], knee: V(1, 0, 0.35), hand: V(0.09 + breath * 0.004, body.legs * 0.96, 0.33), elbow: V(-0.6, 0, 0.6) },
+        ],
+      });
+      shadow.position.copy(at).y += 0.03; shadow.scale.set(1, 1.2, 1);
+    },
     event(e, r) {
       if (e.type === 'land') { landVel -= clamp(e.impact * 0.16, 0.5, 3.2); popT = 9; }
       if (e.type === 'jump') popT = 0;
@@ -188,7 +144,7 @@ export function createRiderModel(scene, palette) {
         t.yaw = -Math.atan2(r.vd, r.vs) * 1.35;
         if (turn > 0.02) { // toe side: hips driven over the toes, knees to the snow
           t.roll = -0.6 * k;
-          t.hipX = 0.11 * k; t.hipY = 0.72 - 0.15 * k; t.leanX = 0.2 + 0.08 * k; t.twist = 0.5 + 0.15 * k;
+          t.hipX = 0.04 * k; t.hipY = 0.72 - 0.13 * k; t.leanX = 0.2 - 0.34 * k; t.twist = 0.5 + 0.15 * k;
           t.hfx = 0.3; t.hfy = 0.98 - 0.16 * k; t.hfz = -0.7; t.hbx = 0.22; t.hby = 0.92 - 0.2 * k; t.hbz = 0.62;
         } else if (turn < -0.02) { // heel side: sit back over the heels, chest up, hands forward
           t.roll = 0.6 * k;
@@ -218,57 +174,37 @@ export function createRiderModel(scene, palette) {
       // upright-ish body even when the board is on edge
       const hips = V(pose.hipX + Math.sin(pose.roll) * hipY * 0.25, hipY + 0.1, pose.hipZ);
       const spine = V(pose.leanX - landSpring * 0.5, 1, pose.leanZ).normalize();
-      const chest = hips.clone().addScaledVector(spine, 0.44);
       const fwd = V(Math.cos(pose.twist), 0, -Math.sin(pose.twist));
       fwd.addScaledVector(spine, -fwd.dot(spine)).normalize();
-      const noseSide = spine.clone().cross(fwd).normalize();
-      if (noseSide.z > 0) noseSide.negate();
-
-      pelvis.position.copy(hips);
-      torso.position.copy(hips).addScaledVector(spine, 0.3);
-      const basis = new THREE.Matrix4().makeBasis(noseSide, spine, fwd);
-      const q = new THREE.Quaternion().setFromRotationMatrix(basis);
-      torso.quaternion.copy(q); pelvis.quaternion.copy(q);
-      torso.scale.set(1.05, 1, 0.72);
-
-      const headPos = chest.clone().addScaledVector(spine, 0.27);
-      head.position.copy(headPos);
-      head.rotation.set(0, -pose.yaw * 0.85 + pose.look * 0.4, 0);
-      collar.position.copy(chest).addScaledVector(spine, 0.14);
-
-      const joint = V(), end = V();
-      [-1, 1].forEach((e, i) => { // 0 front, 1 back
-        const hipJ = hips.clone().add(V(0, -0.02, e * 0.11));
-        const ankle = V(0, 0.2, e * 0.29);
-        ik(hipJ, ankle, 0.42, 0.42, V(1, 0.1, e * 0.45), joint, end);
-        place(thighs[i], hipJ, joint); place(shins[i], joint, end);
-        knees[i].position.copy(joint);
-        boots[i].position.y = 0.14;
-
-        const shoulder = chest.clone().addScaledVector(noseSide, -e * 0.23).addScaledVector(spine, 0.04);
-        const hand = i === 0 ? V(pose.hfx, pose.hfy, pose.hfz) : V(pose.hbx, pose.hby, pose.hbz);
-        hand.y += landSpring * 0.35 + Math.sin(time * 8 + i * 2) * 0.014;
-        ik(shoulder, hand, 0.33, 0.33, V(-0.35, -0.45, e * 0.8), joint, end);
-        place(uppers[i], shoulder, joint); place(fores[i], joint, end);
-        elbows[i].position.copy(joint);
-        hands[i].position.copy(end);
+      deck.position.set(0, 0, 0); deck.quaternion.identity();
+      // the hips open less than the shoulders
+      const hipFwd = V(Math.cos(pose.twist * 0.45), 0, -Math.sin(pose.twist * 0.45));
+      const joint = body.pose({
+        hips: hips.addScaledVector(UP, -0.04), pelvis: facing(UP.clone().lerp(spine, 0.6), hipFwd), chest: facing(spine, fwd),
+        head: facing(V(pose.leanX * 0.25, 1, 0), V(0, -0.05, -1).applyAxisAngle(UP, -pose.yaw * 0.85 + pose.look * 0.4)),
+        sides: [-1, 1].map((e, i) => { // 0 front, 1 back
+          const hand = i === 0 ? V(pose.hfx, pose.hfy, pose.hfz) : V(pose.hbx, pose.hby, pose.hbz);
+          hand.y += landSpring * 0.35 + Math.sin(time * 8 + i * 2) * 0.014;
+          const toe = V(1, 0, 0).applyAxisAngle(UP, STANCE[i].turn);
+          return { ankle: V(-0.035, body.ankle + 0.05, STANCE[i].z), toe, knee: V(1, 0.1, e * 0.45), hand, elbow: V(-0.35, -0.45, e * 0.8) };
+        }),
       });
 
       // ---- scarf: rebuilt from the neck every frame, so it cannot jitter
       root.updateMatrixWorld(true);
-      neck.copy(collar.position).applyMatrix4(board.matrixWorld);
+      neck.copy(joint.neck).applyMatrix4(board.matrixWorld);
       scarfVd = damp(scarfVd, r.vd, 6, dt);
       scarfVy = damp(scarfVy, r.grounded ? 0 : r.vy, 5, dt);
       phase += dt * (7 + r.vs * 0.22);
       const droop = clamp(1 - r.vs / 26, 0, 1);
       const bx = -Math.atan(slope);
       for (let i = 0; i <= SEG; i++) {
-        const u = i / SEG, dist = u * 2.1;
+        const u = i / SEG, dist = u * 1.5;
         const wave = Math.sin(phase - i * 0.55) * 0.13 * u;
         const px = neck.x + Math.sin(bx) * dist - scarfVd * 0.075 * u * u * 2 + wave;
         const py = neck.y - droop * u * u * 1.1 - clamp(scarfVy * 0.05, -0.8, 0.8) * u * u + Math.sin(phase * 1.3 - i * 0.7) * 0.085 * u + dist * 0.14;
         const pz = neck.z + Math.cos(bx) * dist * 0.95;
-        const w = 0.085 * (1 - u * 0.45);
+        const w = 0.048 * (1 - u * 0.4);
         const tw = Math.sin(phase * 0.6 - i * 0.35) * 0.5 + 0.6;
         scarfPos.set([px - Math.cos(tw) * w, py - Math.sin(tw) * w, pz, px + Math.cos(tw) * w, py + Math.sin(tw) * w, pz], i * 6);
       }
@@ -297,19 +233,19 @@ export function createRiderModel(scene, palette) {
   function toPos(r, out) { return out.set(centerX(r.s) + r.d, Math.max(r.y, baseY(r.s) - 4), -r.s); }
 }
 
-function createShards(scene, palette) {
+function createShards(scene) {
   const N = 90;
   const mesh = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(0.2),
     new THREE.MeshBasicMaterial({ color: 0xffffff }), N);
   mesh.frustumCulled = false; mesh.visible = false;
-  const cols = [palette.jacket, palette.scarf, palette.board, 0xbfe9ff, 0xffffff, palette.pants];
   const col = new THREE.Color();
-  for (let i = 0; i < N; i++) mesh.setColorAt(i, col.setHex(cols[i % cols.length]).multiplyScalar(1.3));
+  for (let i = 0; i < N; i++) mesh.setColorAt(i, col.setHex(0xffffff));
   scene.add(mesh);
   const parts = Array.from({ length: N }, () => ({ p: V(), v: V(), r: V(), w: V(), s: 1 }));
   const dummy = new THREE.Object3D();
   let life = 0, floor = 0;
   return {
+    tint(cols) { for (let i = 0; i < N; i++) mesh.setColorAt(i, col.setHex(cols[i % cols.length]).multiplyScalar(1.3)); mesh.instanceColor.needsUpdate = true; },
     burst(at, vs, vd, cause) {
       life = 1.4; mesh.visible = true;
       floor = cause === 'fall' || cause === 'face' ? at.y - 30 : at.y - 0.7;
@@ -341,7 +277,7 @@ function createShards(scene, palette) {
   };
 }
 
-function createTrail(scene, palette) {
+function createTrail(scene) {
   const N = 90;
   const pos = new Float32Array(N * 2 * 3), col = new Float32Array(N * 2 * 3);
   const geo = new THREE.BufferGeometry();
@@ -355,8 +291,9 @@ function createTrail(scene, palette) {
   scene.add(mesh);
   const pts = [];
   let broken = true;
-  const tint = new THREE.Color(palette.board).lerp(new THREE.Color(0xffffff), 0.6);
+  const tint = new THREE.Color();
   return {
+    tint(h) { tint.setHex(h).lerp(new THREE.Color(0xffffff), 0.6); },
     push(p, yaw, wide) {
       const last = pts[0];
       if (last && !broken && last.p.distanceToSquared(p) < 0.35) return;

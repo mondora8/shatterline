@@ -9,10 +9,10 @@ const G = 'window.__shatterline';
 const errors = [];
 const open = async name => {
   const c = await b.newContext({ viewport: { width: 640, height: 360 } });
-  await c.addInitScript(() => {
+  await c.addInitScript(rider => {
     window.SHATTERLINE_PEER = { host: '127.0.0.1', port: 9000, path: '/', secure: false, config: { iceServers: [] } };
-    localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 4, glow: false, unlockAll: true }));
-  });
+    localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 4, glow: false, unlockAll: true, rider }));
+  }, { A: 'mei', B: 'viktor', H: 'zola', J: 'zola' }[name] || 'kai');
   const p = await c.newPage();
   p.on('pageerror', e => errors.push(`${name}: ${e.message}`));
   p.on('console', m => m.type() === 'error' && errors.push(`${name}: ${m.text()}`));
@@ -22,7 +22,7 @@ const open = async name => {
 const state = p => p.evaluate(`(()=>{const g=${G},a=g.players[0].sim,r=g.players[1].sim;return {mode:g.mode,me:[Math.round(a.s),+a.d.toFixed(1),+a.slip.toFixed(1),g.bananas.ammo(g.players[0])],rival:[Math.round(r.s),+r.d.toFixed(1),+r.slip.toFixed(1)]}})()`);
 const wait = (p, expr) => p.waitForFunction(expr, null, { timeout: 40000, polling: 100 });
 // the track is picked on the way in; the host's choice is the one raced
-const versus = async (p, i = 0) => { await p.locator('#bVersus').click(); await p.locator('#trackList button').nth(i).click(); await p.locator('#tGo').click(); };
+const versus = async (p, i = 0) => { await p.locator('#bVersus').click(); await p.locator('#rGo').click(); await p.locator('#trackList button').nth(i).click(); await p.locator('#tGo').click(); };
 const A = await open('A'), B = await open('B');
 await versus(A); await A.locator('#oQuick').click(); await A.waitForTimeout(1500);
 console.log('A alone:', await A.locator('#lobbyMsg').innerText());
@@ -31,6 +31,8 @@ await Promise.all([wait(A, `${G}.mode==='race'`), wait(B, `${G}.mode==='race'`)]
 console.log('matched. A', JSON.stringify(await state(A)), '\n         B', JSON.stringify(await state(B)));
 await A.waitForTimeout(700);
 const panes = async p => p.evaluate(`JSON.stringify({hud:document.getElementById('hud').className,halves:[...document.querySelectorAll('#hud .pane')].map(e=>e.innerText.replace(/\\s+/g,' ')),chase:${G}.players.slice(0,2).map(p=>Math.round(p.sim.s-p.sim.aS))})`);
+const cast = p => p.evaluate(`${G}.players.slice(0,2).map(q=>q.model.who.id).join(' v ')`);
+console.log('riders: A', await cast(A), '| B', await cast(B), (await cast(A)) === 'mei v viktor' && (await cast(B)) === 'viktor v mei' ? 'ok' : 'WRONG');
 console.log('A sees', await panes(A), '\nB sees', await panes(B));
 await Promise.all([A.screenshot({ path: `${out}/a-split.png` }), B.screenshot({ path: `${out}/b-split.png` })]);
 console.log('riding. A', JSON.stringify(await state(A)), '\n        B', JSON.stringify(await state(B)));

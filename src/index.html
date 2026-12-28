@@ -118,8 +118,15 @@ h1+div{white-space:nowrap}
 #touch.versus [data-t]{width:min(14vh,8vw,60px)!important;height:min(14vh,8vw,60px)!important;font-size:10px}
 #touch.versus .p1z.r{right:calc(50% + 10px)}
 #touch.versus .p2z.l{left:calc(50% + 10px)}
+/* rider select: names on the left, who they are on the right, the rider in between */
+.menu.two{display:grid;grid-template-columns:1fr 1fr}
+#riders .info{width:min(270px,30vw)}
+#riders .pick{width:min(290px,32vw)}
+#rBio{color:#c6d3fb;letter-spacing:.02em;line-height:1.4;margin:1.6vh 0 0;font-size:clamp(11px,2.3vh,14px)}
+#riders .row{margin-top:1.6vh}#riders .info .row button{min-width:0;flex:1;padding:min(11px,1.6vh) 12px;font-size:clamp(11px,2.3vh,14px)}
+#riders .tip{letter-spacing:0;color:#aebbe6;margin:1vh 0 0}
 /* track select: list on the left, facts on the right, the mountain in between */
-#tracks{flex-direction:row;justify-content:space-between;align-items:center;gap:12px;overflow:hidden;cursor:grab;touch-action:none;
+#tracks,#riders{flex-direction:row;justify-content:space-between;align-items:center;gap:12px;overflow:hidden;cursor:grab;touch-action:none;
   padding:max(10px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
   background:linear-gradient(90deg,rgba(4,5,22,.7),rgba(4,5,22,0) 34%,rgba(4,5,22,0) 62%,rgba(4,5,22,.65))}
 .pick{display:flex;flex-direction:column;align-items:center;width:min(300px,38vw);max-height:100%;overflow:auto;cursor:auto}
@@ -131,13 +138,14 @@ h1+div{white-space:nowrap}
 .pick em{font-style:normal;color:var(--lime);font-size:.85em}
 .pick .row{margin-top:1.6vh;flex-wrap:nowrap;width:100%}
 .pick .row button{min-width:0;flex:1}
+#rFacts{margin-top:1.4vh}#rFacts i{font-style:normal}
 button:disabled{opacity:.4;cursor:default}
 .pick .tip{margin-top:1vh}
 .info{width:min(330px,38vw);max-height:100%;overflow:auto;background:rgba(6,9,32,.8);border-top:3px solid var(--cy);padding:min(16px,2.4vh) 16px;cursor:auto;touch-action:pan-y}
 .info h3{font:italic 700 clamp(18px,4.6vh,30px)/1.1 var(--font);text-shadow:2px 2px 0 var(--mg)}
 .info p{color:var(--cy);letter-spacing:.24em;font-size:clamp(10px,1.9vh,13px);margin:.4vh 0 1.4vh}
-#tFacts{display:grid;grid-template-columns:auto 1fr;gap:min(7px,1vh) 12px;font-size:clamp(11px,2.3vh,14px);line-height:1.35}
-#tFacts b{color:var(--cy);letter-spacing:.08em;white-space:nowrap}
+#tFacts,.facts{display:grid;grid-template-columns:auto 1fr;gap:min(7px,1vh) 12px;font-size:clamp(11px,2.3vh,14px);line-height:1.35}
+#tFacts b,.facts b{color:var(--cy);letter-spacing:.08em;white-space:nowrap}
 .stars{color:var(--lime);letter-spacing:.1em}
 .opened{color:var(--lime)!important;font-weight:700;letter-spacing:.12em}
 #rotate{position:fixed;inset:0;z-index:50;background:#05061a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px}
@@ -181,6 +189,15 @@ button:disabled{opacity:.4;cursor:default}
     <button id="d-veryhard">VERY HARD</button>
     <button id="dBack">BACK</button>
   </div>
+</section>
+
+<section class="screen" id="riders" hidden>
+  <div class="pick">
+    <h2 id="riderTitle">CHOOSE YOUR RIDER</h2>
+    <div class="menu two" id="riderList"></div>
+    <div class="row"><button id="rGo">RIDE</button><button id="rBack">BACK</button></div>
+  </div>
+  <div class="info"><h3 id="rName"></h3><div id="rFacts" class="facts"></div><p id="rBio"></p><div class="row"><button id="rZoom">CLOSE UP</button></div><p class="tip">Drag to turn the rider</p></div>
 </section>
 
 <section class="screen" id="tracks" hidden>
