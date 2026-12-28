@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { LENGTH, TRACK, TRACK_LIST, SECTIONS, TIPS, HAZARDS, RAILS, centerX, baseY, groundY, halfWidth, setTrack, isLive } from './course.js';
 import { THEMES, setFog } from './themes.js';
 import { STEP, createRider, stepRider } from './sim.js';
-import { createWorld, createAvalanche, toWorld } from './world.js';
+import { createWorld, toWorld } from './world.js';
+import { createAvalanche } from './slide.js';
+import { createMirror, mirrorRect } from './mirror.js';
+import { ready as surfaces } from './land.js';
 import { createRiderModel } from './rider.js';
 import { CAST, riderIndex } from './cast.js';
 import { keepOnly } from './people.js';
@@ -42,12 +45,13 @@ try {
   $('nogl').hidden = false;
   throw e;
 }
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x0b0d2c, 0.0082);
 const hemi = new THREE.HemisphereLight(0x8fc4ff, 0x4a1f7a, 1.5);
 scene.add(hemi);
 const moon = new THREE.DirectionalLight(0xcfe0ff, 1.25);
-const SUN = new THREE.Vector3(-0.12, 1, 0.06); // steep, so shadows fall where the rider will land
+const SUN = new THREE.Vector3(-0.12, 1, 0.06); // each mountain sets its own
 moon.position.copy(SUN);
 scene.add(moon, moon.target);
 // real shadows for the riders, on machines with the headroom
@@ -55,27 +59,30 @@ const shadows = !matchMedia('(pointer: coarse)').matches;
 if (shadows) {
   renderer.shadowMap.enabled = true;
   moon.castShadow = true;
-  moon.shadow.mapSize.set(1024, 1024);
-  Object.assign(moon.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 80 });
-  moon.shadow.bias = -0.001;
+  moon.shadow.mapSize.set(2048, 2048);
+  Object.assign(moon.shadow.camera, { left: -24, right: 24, top: 30, bottom: -18, near: 1, far: 110 });
+  moon.shadow.bias = -0.0006; moon.shadow.normalBias = 0.05;
 }
 
 setTrack(save.map);
-let world = createWorld(scene);
+let world = createWorld(scene, renderer, shadows);
 const avalanche = createAvalanche(scene);
 const powder = createParticles(scene, 1400, false);
 const sparks = createParticles(scene, 500, true);
 const snowMat = createSnow(scene, matchMedia('(pointer: coarse)').matches ? 700 : 1500);
 const speedLines = createSpeedLines(scene);
-const glow = createGlow(renderer);
+const glow = createGlow(renderer), mirror = createMirror(renderer);
 const audio = createAudio();
 audio.setVolumes(save.music, save.sfx);
 function dress() {
   const theme = THEMES[TRACK.id];
-  scene.fog.color.setHex(theme.fog); scene.fog.density = theme.density;
-  renderer.setClearColor(theme.fog);
-  hemi.color.setHex(theme.hemi[0]); hemi.groundColor.setHex(theme.hemi[1]); hemi.intensity = theme.hemi[2];
-  moon.color.setHex(theme.sun[0]); moon.intensity = theme.sun[1];
+  setFog(scene.fog, theme, 0);
+  renderer.setClearColor(scene.fog.color);
+  renderer.toneMappingExposure = theme.land.exposure;
+  const [sun, power, above, below, fill] = theme.light;
+  hemi.color.setHex(above); hemi.groundColor.setHex(below); hemi.intensity = fill;
+  moon.color.setHex(sun); moon.intensity = power; SUN.set(...theme.land.sun).normalize();
+  mirror.forget();
   snowMat.setWeather(theme.weather);
   avalanche.setTheme(theme.chase);
   audio.setPlace(theme);
@@ -86,7 +93,7 @@ function loadTrack(id) {
   if (TRACK.id === id) return;
   world.dispose();
   setTrack(id);
-  world = createWorld(scene);
+  world = createWorld(scene, renderer, shadows);
   bananas.rebuild();
   powder.clear(); sparks.clear();
   dress();
@@ -197,16 +204,17 @@ function buildHud() {
     const el = document.createElement('div');
     el.className = `pane p${p.i + 1}`;
     el.innerHTML = `<div class="danger"></div><div class="flash"></div>
-      <div class="top"><div class="left"><b class="who">${versus ? `P${p.i + 1} · ${p.model.who.name}` : kind === 'bots' ? 'VS 4 BOTS · ' + LEVELS[save.level].label : kind === 'online' ? nameOf(p) : kind === 'practice' ? 'PRACTICE' : 'TIME TRIAL'}</b><span class="sec"></span></div>
-      <div class="mid"><div class="time"></div><div class="place"></div></div><div class="right"><span class="spd"></span><span class="deaths"></span><span class="ban"></span></div></div>
+      <div class="top"><div class="left"><b class="who">${versus ? `P${p.i + 1} · ${p.model.who.name}` : kind === 'bots' ? 'VS 4 BOTS · ' + LEVELS[save.level].label : kind === 'online' ? nameOf(p) : kind === 'practice' ? 'PRACTICE' : 'TIME TRIAL'}</b><span class="sec"></span><div class="time"></div><div class="place"></div></div><div class="right"><span class="spd"></span><span class="deaths"></span><span class="ban"></span></div></div>
+      <div class="mirror"><span></span></div>
       <div class="msg"></div><div class="hint"></div>
       <div class="bottom"><span class="gap"></span><div class="bar"><i class="ava"></i>${others.map(q => `<i class="rival" style="background:${colorOf(q)}"></i>`).join('')}<i class="dot"></i></div><span class="togo"></span></div>`;
     hud.appendChild(el);
-    p.hud = Object.fromEntries(['danger', 'flash', 'sec', 'time', 'spd', 'deaths', 'msg', 'hint', 'gap', 'ava', 'dot', 'togo', 'ban'].map(k => [k, el.querySelector('.' + k)]));
+    p.hud = Object.fromEntries(['danger', 'flash', 'sec', 'time', 'spd', 'deaths', 'msg', 'hint', 'gap', 'ava', 'dot', 'togo', 'ban', 'mirror'].map(k => [k, el.querySelector('.' + k)]));
     p.hud.el = el;
     p.hud.place = el.querySelector('.place');
     p.hud.rivals = [...el.querySelectorAll('.rival')].map((dot, i) => ({ dot, who: others[i] }));
   });
+  placeMirrors();
 }
 
 function toast(p, text, seconds = 1.4, cls = '') {
@@ -253,6 +261,8 @@ function updateHud(p, dt) {
   const gap = Math.max(0, r.s - r.aS);
   h.gap.textContent = r.aS < -300 && chasing() ? '' : chasing() ? `${TRACK.chase.label} ${Math.round(gap)} m` : 'NO CHASE';
   h.gap.classList.toggle('hot', chasing() && gap < 22);
+  h.mirror.hidden = !chasing();
+  h.mirror.firstChild.textContent = h.gap.textContent; h.mirror.classList.toggle('hot', chasing() && gap < 22);
   h.dot.style.left = `${clamp(r.s / LENGTH, 0, 1) * 100}%`;
   h.ava.style.width = `${clamp(r.aS / LENGTH, 0, 1) * 100}%`;
   h.togo.textContent = `${Math.max(0, Math.round(LENGTH - r.s))} m`;
@@ -592,17 +602,28 @@ function onlineAgain() {
 }
 
 // ---------------------------------------------------------------- layout
-let W = 0, H = 0, PR = 1;
+let W = 0, H = 0, PR = 1, ease = 0;
 const menuModes = ['title', 'howto', 'lobby', 'tracks', 'riders'];
 const splitMode = () => (save.split === 'stacked' ? 'stacked' : 'side');
 function resize() {
   W = innerWidth; H = innerHeight;
   const coarse = matchMedia('(pointer: coarse)').matches;
-  PR = Math.min(devicePixelRatio || 1, coarse ? 1.35 : 1.6);
+  PR = Math.min(devicePixelRatio || 1, coarse ? 1.35 : 1.6) * [1, 0.8, 0.65][ease];
   renderer.setPixelRatio(PR);
   renderer.setSize(W, H, false);
   glow.resize(Math.floor(W * PR), Math.floor(H * PR));
   checkRotate();
+  placeMirrors();
+}
+// the glass is drawn by WebGL; the page adds its caption and keeps messages clear of it
+function placeMirrors() {
+  const list = views();
+  players.slice(0, 2).forEach((p, i) => {
+    if (!p.hud || !list[i]) return;
+    const [, , w, h] = list[i], r = mirrorRect(w, h, list.length > 1), st = p.hud.mirror.style;
+    st.left = `${r.x}px`; st.top = `${r.y}px`; st.width = `${r.w}px`; st.height = `${r.h}px`;
+    p.hud.el.style.setProperty('--clear', `${chasing() ? r.y + r.h + 24 : 40}px`);
+  });
 }
 function views() {
   if (panes() < 2 || menuModes.includes(mode)) return [[0, 0, W, H]];
@@ -667,17 +688,23 @@ function titleCamera(dt) {
 }
 
 // ---------------------------------------------------------------- frame
-let last = performance.now();
+let last = performance.now(), drew = 0, still = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
   last = now;
   if (!frozen) tick(dt);
+  // tests may ask for fewer pictures a second; the race itself runs on as ever
+  if (still || (window.SHATTERLINE_DRAWS && now - drew < 1000 / window.SHATTERLINE_DRAWS)) return;
+  drew = now;
   render(dt);
   // a device that cannot hold the frame rate loses the glow pass for this visit
   if (mode === 'race' && save.glow && !glowOff) {
     slow = dt > 1 / 33 ? slow + dt : Math.max(0, slow - dt * 2);
-    if (slow > 4) glowOff = true;
+    if (slow > 4) { glowOff = true; slow = 0; }
+  } else if (mode === 'race' && ease < 2) { // still too slow: draw fewer pixels, twice at most
+    slow = dt > 1 / 33 ? slow + dt : Math.max(0, slow - dt * 2);
+    if (slow > 4) { ease++; slow = 0; resize(); }
   }
 }
 
@@ -788,8 +815,11 @@ function tick(dt) {
   audio.ambience({ speed, turn, rail, danger });
 }
 
+let drawn = 0;
 function render(dt) {
-  const useGlow = save.glow && !glowOff;
+  const useGlow = save.glow && !glowOff, glasses = [];
+  drawn++;
+  scene.environment = world.environment; scene.environmentIntensity = mode === 'riders' ? 0.45 : world.theme.land.env;
   const target = useGlow ? glow.target : null;
   const list = views();
   if (target) { target.scissorTest = true; } else renderer.setScissorTest(true);
@@ -838,6 +868,19 @@ function render(dt) {
     const undress = duel() && list.length > 1 ? dressDuel(i) : null;
     renderer.render(scene, cam);
     undress?.();
+    if (menuShot || !chasing() || mode === 'rotate') return;
+    // the mirror: with two of them, each is refreshed every other frame
+    const r = mirrorRect(w, h, list.length > 1); glasses.push([i, x + r.x, y + h - r.y - r.h, r.w, r.h, p.danger || 0]);
+    if ((drawn + i) % 2 && mode === 'race' && !frozen) return;
+    const back = mirror.aim(p.view, Math.max(4, p.view.s - p.view.aS)), res = Math.min(2, PR * 1.25), tall = r.h * res;
+    const unhide = p.model.veil(); world.animate(p.view.s, p.sim.time, true); world.follow(back); speedLines.hide();
+    scene.fog.density = Math.min(scene.fog.density, 0.0078);
+    snowMat.uniforms.cam.value.copy(back.position);
+    snowMat.uniforms.scale.value = powder.mat.uniforms.scale.value = sparks.mat.uniforms.scale.value = tall / (2 * Math.tan(back.fov * Math.PI / 360));
+    if (target) target.scissorTest = false; else renderer.setScissorTest(false);
+    mirror.draw(i, Math.round(r.w * res), Math.round(tall), scene);
+    if (target) target.scissorTest = true; else renderer.setScissorTest(true);
+    unhide();
   });
   if (target) {
     target.scissorTest = false;
@@ -846,6 +889,8 @@ function render(dt) {
     const rush = mode === 'race' && save.shake ? Math.max(0, ...players.slice(0, list.length).map(p => (p.sim.dead ? 0 : clamp((p.sim.vs - 37) / 11, 0, 1)))) : 0;
     glow.composite(rush, list.length > 1 ? (splitMode() === 'side' ? 1 : 2) : 0);
   } else { renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); }
+  for (const g of glasses) mirror.show(...g);
+  renderer.setViewport(0, 0, W, H);
 }
 
 // ---------------------------------------------------------------- menus
@@ -1267,7 +1312,7 @@ click('setTrack', () => {
 });
 click('setShake', () => { save.shake = !save.shake; syncSettings(); });
 click('setGlow', () => { save.glow = glowOff ? true : !save.glow; glowOff = false; slow = 0; syncSettings(); });
-click('setSplit', () => { save.split = save.split === 'side' ? 'stacked' : 'side'; syncSettings(); if (players[0].hud && mode !== 'title') $('hud').className = hudClass(); });
+click('setSplit', () => { save.split = save.split === 'side' ? 'stacked' : 'side'; syncSettings(); if (players[0].hud && mode !== 'title') { $('hud').className = hudClass(); placeMirrors(); } });
 click('setReset', () => { save.bests = {}; persist(); syncSettings(); });
 click('setUnlock', () => { save.unlockAll = !save.unlockAll; persist(); syncSettings(); });
 for (const [id, k] of [['setMusic', 'music'], ['setSfx', 'sfx']]) $(id).addEventListener('input', e => { save[k] = +e.target.value; audio.init(); audio.setVolumes(save.music, save.sfx); persist(); });
@@ -1294,6 +1339,8 @@ window.__shatterline = {
   // advance the game without drawing, for fast playtests
   advance(seconds) { for (let t = 0; t < seconds; t += 1 / 60) { tick(1 / 60); if (mode === 'race' || mode === 'results') for (let i = 0; i < panes(); i++) aimCamera(players[i], 1 / 60); } },
   freeze(on = true) { frozen = on; },
+  // draw once and hold that picture
+  still(on = true) { frozen = still = on; if (on) { tick(0); drawn = 0; const t = performance.now(); render(1 / 60); renderer.getContext().finish(); return Math.round(performance.now() - t); } },
   inspect(offset) { inspect = offset; },
   // draw one frame and report what it cost
   drawStats() { renderer.info.autoReset = false; renderer.info.reset(); render(1 / 60); const { calls, triangles } = renderer.info.render; renderer.info.autoReset = true; return { calls, triangles }; },
@@ -1302,4 +1349,5 @@ window.__shatterline = {
 drawField();
 resize();
 toTitle();
-requestAnimationFrame(function first(now) { last = now; $('boot').hidden = true; frame(now); });
+// wait for the surfaces and the sky, but never for long
+Promise.race([Promise.all([surfaces, world.ready]), new Promise(ok => setTimeout(ok, 8000))]).catch(() => {}).then(() => requestAnimationFrame(function first(now) { last = now; $('boot').hidden = true; frame(now); }));

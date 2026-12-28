@@ -13,7 +13,7 @@ const open = async name => {
     window.SHATTERLINE_PEER = { host: '127.0.0.1', port: 9000, path: '/', secure: false, config: { iceServers: [] } };
     localStorage.setItem('shatterline.v1', JSON.stringify({ seen: true, course: 4, glow: false, unlockAll: true, rider }));
   }, { A: 'mei', B: 'viktor', H: 'zola', J: 'zola' }[name] || 'kai');
-  const p = await c.newPage();
+  const p = await c.newPage(); await p.addInitScript(() => { window.SHATTERLINE_DRAWS = 0.4; });
   p.on('pageerror', e => errors.push(`${name}: ${e.message}`));
   p.on('console', m => m.type() === 'error' && errors.push(`${name}: ${m.text()}`));
   await p.goto(url); await p.waitForTimeout(1000);

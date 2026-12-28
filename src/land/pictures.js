@@ -1,0 +1,13 @@
+export { default as rock } from './rock.webp';
+export { default as snow } from './snow.webp';
+export { default as ice } from './ice.webp';
+export { default as bark } from './bark.webp';
+export { default as lava } from './lava.webp';
+export { default as bough } from './bough.webp';
+export { default as puffs } from './puffs.webp';
+export { default as fronts } from './fronts.webp';
+export { default as skyGlacier } from './sky-glacier.webp';
+export { default as skyForest } from './sky-forest.webp';
+export { default as skyInferno } from './sky-inferno.webp';
+export { default as skyCity } from './sky-city.webp';
+export { default as skyApocalypse } from './sky-apocalypse.webp';

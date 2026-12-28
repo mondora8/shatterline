@@ -15,8 +15,10 @@ export function createParticles(scene, max, additive) {
       void main(){ c = tint; vec4 mv = modelViewMatrix * vec4(position,1.); gl_Position = projectionMatrix*mv;
         gl_PointSize = min(size * scale / max(1.0,-mv.z), 90.0); c.a *= smoothstep(0.8, 4.5, -mv.z); }`,
     fragmentShader: `varying vec4 c; void main(){ float d = length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard;
-      gl_FragColor = vec4(c.rgb, c.a*(1.0-d*d)); #include <colorspace_fragment>
-    }`.replace('; #include', ';\n#include'),
+      gl_FragColor = vec4(c.rgb, c.a*(1.0-d*d));
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
   });
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
@@ -60,7 +62,7 @@ export function createSnow(scene, count) {
         p = mod(p - cam + 20.0, 40.0) - 20.0 + cam;
         vec4 mv = viewMatrix * vec4(p,1.); gl_Position = projectionMatrix*mv;
         gl_PointSize = clamp((0.05 + fract(position.z*3.1)*0.07) * sizeMul * scale / -mv.z, 0.0, 11.0); }`,
-    fragmentShader: 'uniform vec3 tint; void main(){ float d=length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard; gl_FragColor=vec4(tint,0.8*(1.0-d)); }',
+    fragmentShader: 'uniform vec3 tint; void main(){ float d=length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard; gl_FragColor=vec4(tint,0.8*(1.0-d));\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
   });
   const p = new THREE.Points(geo, mat);
   p.frustumCulled = false;
@@ -114,7 +116,7 @@ export function createGlow(renderer) {
   const vs = 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy,0.,1.); }';
   const make = (fs, uniforms) => new THREE.ShaderMaterial({ vertexShader: vs, fragmentShader: fs, uniforms, depthTest: false, depthWrite: false });
   const bright = make(`uniform sampler2D map; varying vec2 v;
-    void main(){ vec3 c = texture2D(map,v).rgb; float l = max(c.r,max(c.g,c.b)); gl_FragColor = vec4(c * smoothstep(0.62,1.35,l),1.); }`, { map: { value: null } });
+    void main(){ vec3 c = texture2D(map,v).rgb; float l = max(c.r,max(c.g,c.b)); gl_FragColor = vec4(c * smoothstep(1.05,2.1,l),1.); }`, { map: { value: null } });
   const blur = make(`uniform sampler2D map; uniform vec2 dir; varying vec2 v;
     void main(){ vec3 c = texture2D(map,v).rgb*0.227;
       c += (texture2D(map,v+dir*1.385).rgb + texture2D(map,v-dir*1.385).rgb)*0.316;
@@ -131,13 +133,13 @@ export function createGlow(renderer) {
       }
       vec3 c = base + (texture2D(b1,v).rgb*0.65 + texture2D(b2,v).rgb*0.85)*strength;
       vec2 q = v - 0.5; c *= 1.0 - dot(q,q)*0.45;
-      c = c / (1.0 + max(c - 0.8, 0.0)*0.55);
       gl_FragColor = vec4(c,1.);
+      #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`, { map: { value: null }, b1: { value: null }, b2: { value: null }, strength: { value: 1 }, mblur: { value: 0 }, split: { value: 0 } });
 
   const opt = { type: THREE.HalfFloatType, depthBuffer: false };
-  const main = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 2 });
+  const main = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: matchMedia('(pointer: coarse)').matches ? 2 : 4 });
   const half = new THREE.WebGLRenderTarget(2, 2, opt), halfB = new THREE.WebGLRenderTarget(2, 2, opt);
   const qA = new THREE.WebGLRenderTarget(1, 1, opt), qB = new THREE.WebGLRenderTarget(1, 1, opt);
   let w = 0, h = 0;

@@ -8,12 +8,15 @@ A one-hit 3D snowboard racer: five mountains, each with something behind you.
 
 - `src/course.js` the course engine; `src/tracks/` the five layouts (edit, then run the solver)
 - `src/themes.js`, `src/scenery.js`, `src/hazards.js` how each mountain looks
+- `src/land.js` surfaces, skies, trees, boulders; `src/land/` their baked pictures; `src/kit.js` mesh building
+- `src/slide.js` what chases you: avalanche, storm, eruption, snow plow
+- `src/mirror.js` the mirror at the top of the view, looking back up the hill
 - `src/sim.js` deterministic physics, checkpoints, avalanche
 - `src/cast.js` the eight riders: names, colours, boards
 - `src/people.js` human bodies: unpacking, bones, posing; `src/people/` their baked meshes and textures
 - `src/deck.js` snowboard shapes and painted graphics
 - `src/rider.js` riding poses, scarf, shards, carve trail
-- `src/world.js` course mesh and the chasers
+- `src/world.js` course mesh
 - `src/bot.js` the four AI riders (`node tools/bots.mjs 10` races them headless)
 - `src/music.js` the amapiano, afrobeats and synthwave instrumentals (`node tools/music.mjs out` renders them to WAV)
 - `src/net.js` online versus: matchmaking and the browser-to-browser link (PeerJS); the race is shown split, you and your rival
@@ -37,6 +40,15 @@ the result. To rebuild (needs numpy, scipy, pillow and the `meshoptimizer` packa
     export MAKEHUMAN=<checkout of makehumancommunity/makehuman>
     export MAKEHUMAN_ASSETS=<its full system assets: skins, hair, eyebrows, eyelashes, eyes>
     python3 tools/people/make.py /tmp/people && node tools/people/pack.mjs /tmp/people
+
+## Scenery
+
+The skies and surfaces are baked offline by `tools/land/` and stored in `src/land/`. `pano.c`
+renders each mountain's full-turn panorama; `surfaces.py` makes the tiling rock, snow, ice, bark,
+lava, bough, cloud and building pictures (height on top, brightness below).
+
+    gcc -O3 -march=native -ffast-math -fopenmp -o /tmp/pano tools/land/pano.c -lm && /tmp/pano glacier /tmp/glacier.ppm
+    python3 tools/land/surfaces.py /tmp/surfaces
 
 ## Five mountains
 

@@ -1,13 +1,16 @@
-// What surrounds the run: sky, distant backdrop, the sides of the course, tunnels and
-// landmarks. Each track gets a world of its own.
+// What surrounds the run: sky, the walls and slopes beside the course, tunnels, trees,
+// buildings and landmarks. Each track gets a world of its own.
 import * as THREE from 'three';
 import { LENGTH, TRACK, GAPS, TUNNELS, OPEN, SECTIONS, centerX, baseY, halfWidth } from './course.js';
-import { C, hash, V, M, Builder } from './kit.js';
+import { C, hash, V, M, Builder, noise, fbm, sheet } from './kit.js';
+import { boulder, spire, pine, createSky, reflectSky, clock, ready as surfaces } from './land.js';
+
+const smooth = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+const mix = (a, b, k) => a + (b - a) * k;
 
 export function createScenery(kit) {
-  const { root, theme, at, neonAt, openAt, materials } = kit;
-  const id = TRACK.id;
-  const EDGE = 1.6;
+  const { root, theme, chunks, at, P, neonAt, openAt, materials, renderer, shadows, CH, EDGE } = kit;
+  const id = TRACK.id, land = theme.land;
   const black = C(0x000000);
   const inSection = (s, name) => {
     let i = 0;
@@ -15,302 +18,273 @@ export function createScenery(kit) {
     return SECTIONS[i][1] === name;
   };
   const gapNear = s => GAPS.some(g => s > g.s0 - 3 && s < g.s1 + 3);
-  const P = kit.P;
+  const tunnelNear = (s, m) => TUNNELS.some(t => s > t.s0 - m && s < t.s1 + m);
+  const tint = new THREE.Color(...land.tint), tint2 = new THREE.Color(...land.tint2);
 
-  // a wall strip between two cross-section profiles [[distance beyond the edge, height]]
-  const strip = (b, side, s0, s1, p0, p1, cols) => {
-    const A = p0.map(([d, y]) => P(s0, side * (halfWidth(s0) + d), baseY(s0) + y));
-    const B = p1.map(([d, y]) => P(s1, side * (halfWidth(s1) + d), baseY(s1) + y));
-    for (let i = 0; i < A.length - 1; i++) {
-      const c1 = cols[i].clone().multiplyScalar(0.75 + hash(s0, i + side) * 0.55);
-      const c2 = cols[i].clone().multiplyScalar(0.75 + hash(s0 + 1, i - side) * 0.55);
-      if (side > 0) { b.tri(A[i], A[i + 1], B[i], c1); b.tri(B[i], A[i + 1], B[i + 1], c2); }
-      else { b.tri(A[i], B[i], A[i + 1], c1); b.tri(B[i], B[i + 1], A[i + 1], c2); }
-    }
+  // ---- the sides -----------------------------------------------------------
+  // How far into an open stretch this is: 0 beside a wall, 1 above a sheer drop
+  const opened = (s, side) => { let k = 0; for (const o of OPEN) if (o.side === side) k = Math.max(k, Math.min(smooth(o.s0 - 1.5, o.s0 + 3.5, s), smooth(o.s1 + 1.5, o.s1 - 3.5, s))); return k; };
+  // ...and how much of its height a wall has left as it runs out beside one
+  const standing = (s, side) => { let k = 1; for (const o of OPEN) if (o.side === side) { const gap = Math.max(o.s0 - s, s - o.s1); k = Math.min(k, 0.05 + 0.95 * smooth(-1, 46 + 12 * noise(s / 9, side), gap + 5 * noise(s / 5, side, 4))); } return k; };
+  // Each wall is a list of [metres beyond the edge, height, roughness] from the piste outwards.
+  const SHAPES = {
+    glacier: (s, side) => {
+      const tall = 12 + 7 * fbm(s / 70, side * 9, 2) + 5 * fbm(s / 21, side * 5, 7), lean = 0.10 + 0.14 * noise(s / 40, side * 3), foot = 0.7 + 0.5 * noise(s / 9, side);
+      return [[EDGE + 0.15, foot * 0.55, 0], [EDGE + 0.75, foot, 0.15], [EDGE + 1.0, foot + 1.0, 0.5], ...[2.8, 4.6, 6.4, 8.4, 10.6, 13, 15.6].map(h => [EDGE + 1.0 + h * lean, h * tall / 15.6 + foot * 0.4, 1]),
+        [EDGE + 4.6, tall + 0.9, 0.7], [EDGE + 9, tall + 2.2, 0.8], [EDGE + 17, tall + 5, 2], [EDGE + 32, tall + 10, 5], [EDGE + 60, tall + 22, 11], [EDGE + 120, tall + 34, 16]];
+    },
+    forest: (s, side) => {
+      const lake = inSection(s, 'FROZEN LAKE'), k = lake ? 0.35 : 1, hill = 1 + 0.5 * noise(s / 60, side);
+      return [[EDGE + 0.2, 0.22, 0], [EDGE + 0.9, 0.62, 0.1], [EDGE + 1.7, 0.78, 0.2], [EDGE + 3, 0.95 * k + 0.2, 0.35], [EDGE + 5, 1.3 * k, 0.5], [EDGE + 8, 1.9 * k * hill, 0.6], [EDGE + 13, 3.1 * k * hill, 0.9], [EDGE + 20, 5 * k * hill, 1.3], [EDGE + 32, 9 * k * hill, 2.2], [EDGE + 52, 17 * k * hill, 4], [EDGE + 90, 30 * k * hill, 8], [EDGE + 150, 44 * k * hill, 12]];
+    },
+    inferno: (s, side) => {
+      const tall = 8 + 6 * fbm(s / 55, side * 9, 2) + 3.5 * fbm(s / 16, side * 5, 7);
+      return [[EDGE + 0.1, 0.1, 0], [EDGE + 0.9, 0.22, 0], [EDGE + 1.3, 0.9, 0.5], ...[1.9, 3.1, 4.5, 6.1, 8].map(h => [EDGE + 1.4 + h * 0.22, h * tall / 8, 1.1]), [EDGE + 5.5, tall + 0.8, 1.2], [EDGE + 11, tall + 1.4, 2], [EDGE + 22, tall + 3, 3.5], [EDGE + 45, tall + 10, 8], [EDGE + 100, tall + 24, 16]];
+    },
+    city: () => [[EDGE + 0.05, 0.28, 0], [EDGE + 0.2, 0.42, 0.05], [EDGE + 0.8, 0.50, 0.1], [EDGE + 2, 0.46, 0.08], [EDGE + 4, 0.44, 0.05], [EDGE + 8, 0.4, 0], [EDGE + 20, 0.4, 0]],
+    apocalypse: (s, side) => {
+      const tall = 13 + 9 * fbm(s / 60, side * 9, 2) + 6 * fbm(s / 18, side * 5, 7), lean = 0.28 + 0.14 * noise(s / 34, side * 3);
+      return [[EDGE + 0.15, 0.5, 0], [EDGE + 0.8, 0.95, 0.15], [EDGE + 1.1, 1.9, 0.6], ...[3.4, 5.4, 7.6, 10, 12.6, 15.4, 18].map(h => [EDGE + 1.0 + h * lean, h * tall / 18, 1.35]),
+        [EDGE + 8, tall + 1.6, 1.5], [EDGE + 14, tall + 4.5, 2.5], [EDGE + 26, tall + 12, 5], [EDGE + 48, tall + 27, 11], [EDGE + 100, tall + 50, 20]];
+    },
   };
-  // the sheer edge of an open side
-  const cliff = (s, side) => {
-    const b = at(s + 3).lit;
-    const col = [C(theme.wallTint[0]), C(theme.wallTint[2]), C(theme.depth[1])];
-    strip(b, side, s, s + 6, [[EDGE, -0.05], [EDGE - 0.6, -9], [EDGE + 2, -42]], [[EDGE, -0.05], [EDGE - 0.6, -9], [EDGE + 2, -42]], col);
-  };
-  const pine = (b, x, y, z, h, seed) => {
-    b.geo(new THREE.CylinderGeometry(h * 0.035, h * 0.06, h * 0.3, 5), M(x, y + h * 0.14, z), C(0x2c1f18));
-    for (let i = 0; i < 3; i++) {
-      const r = h * (0.27 - i * 0.065);
-      b.geo(new THREE.ConeGeometry(r, h * 0.36, 6), M(x, y + h * (0.34 + i * 0.22), z, 0, seed * 6, 0), C(0x12382f).lerp(C(0x1f5a5a), hash(seed, 3)), 0.35);
-      if (i === 2 || hash(seed, i) > 0.6) b.geo(new THREE.ConeGeometry(r * 0.62, h * 0.17, 6), M(x, y + h * (0.44 + i * 0.22), z, 0, seed * 6, 0), C(0xaac8d8), 0.2);
+  const DROP = [[0, -0.12, 0], [-0.1, -0.9, 0.2], [0.1, -3, 0.9], [0.5, -6, 1.4], [1.0, -10, 1.8], [1.8, -15, 2.2], [3, -21, 2.6], [5, -28, 3], [8, -36, 3], [14, -44, 3], [24, -49, 4], [42, -52, 6], [75, -54, 9], [130, -50, 14], [220, -44, 18]];
+  const shape = SHAPES[id], cols = shape(0, 1).length + 1, ROW = 2.5, S0 = -100, rows = Math.floor((LENGTH + 340) / ROW) + 1;
+  // a sheet has the same number of columns everywhere, so a drop is resampled to match its wall
+  const drop = Array.from({ length: cols - 1 }, (_, i) => { const x = i / (cols - 2) * (DROP.length - 1), a = Math.floor(x), k = x - a, p = DROP[a], q = DROP[Math.min(DROP.length - 1, a + 1)]; return [EDGE + mix(p[0], q[0], k), mix(p[1], q[1], k), mix(p[2], q[2], k)]; });
+  const spillK = { glacier: 0.30, forest: 0.10, inferno: 0.12, city: 0.35, apocalypse: 0.06 }[id];
+  for (const side of [-1, 1]) {
+    let row = -1, prof, k, y0, low, nc, hw;
+    const point = (r, c) => {
+      const s = S0 + r * ROW;
+      if (r !== row) { row = r; prof = shape(s, side); k = opened(s, side); { const up = standing(s, side); if (up < 1) prof = prof.map(([o, h, n], i) => [o, i < 2 ? h : Math.min(h, 0.6 + i * 0.05) + Math.max(0, h - 0.6 - i * 0.05) * up, n * (0.35 + 0.65 * up)]); } y0 = baseY(s); low = Math.min(baseY(s - 2.6), baseY(s + 2.6), y0); nc = neonAt(s, side < 0 ? 0 : 1); hw = halfWidth(s); }
+      let o, h, n;
+      if (c === 0) { o = EDGE - 0.12; h = low - y0 - (gapNear(s) ? 30 : k > 0 ? 0.3 : 0.7); n = 0; }
+      else { const a = prof[c - 1], b = drop[c - 1]; o = mix(a[0], b[0], k); h = mix(a[1], b[1], k); n = mix(a[2], b[2], k); }
+      // break the surface up: ledges and buttresses, only ever outwards from the course
+      const rough = n ? fbm(s / 7.5, h / 5.5 + side * 20, o / 9, 3) : 0, big = n ? Math.abs(noise(s / 15, h / 26, side * 7)) : 0;
+      const steep = o - EDGE < 9; // a cliff moves sideways, a slope up and down
+      if (n) { if (steep) o += Math.max(k > 0.5 ? -9 : -0.35 * Math.max(0, o - EDGE - 0.4), (rough * 1.15 + big * 1.5) * n); else { h += (rough * 1.4 + noise(s / 42, o / 30, side) * 1.6) * n; o += rough * n * 0.5; } h += noise(s / 4, o, side * 3) * 0.25 * Math.min(1, n); }
+      const p = P(s, side * (hw + o), y0 + h);
+      const vein = smooth(-0.35, 0.45, fbm(s / 24, h / 7, side * 11, 2)), hollow = c < 3 ? 1 : Math.max(0.55, Math.min(1.1, 0.86 + rough * 0.6));
+      const col = tint2.clone().lerp(tint, vein).multiplyScalar(hollow * (k > 0.5 ? mix(1, 0.35, smooth(-4, -40, h)) : 1));
+      const near = Math.max(0, 1 - k) * spillK * Math.exp(-Math.pow((h - 0.9) / (id === 'glacier' ? 2.2 : 1.5), 2)) * Math.exp(-Math.max(0, o - EDGE) / 2.4) * (c ? 1 : 0.4);
+      let g = [nc.r * near, nc.g * near, nc.b * near];
+      if (id === 'inferno') { const f = Math.exp(-Math.max(0, h) / 0.9) * (1 - k) * 0.42 + (k > 0.5 ? smooth(-20, -44, h) * 0.6 : 0); g = [g[0] * 0.4 + f * 1.1, g[1] * 0.4 + f * 0.20, g[2] * 0.4 + f * 0.015]; }
+      return Object.assign(p, { c: col, g });
+    };
+    for (const m of sheet(rows, cols, point, side < 0, materials.wall, CH / ROW)) {
+      m.receiveShadow = true; m.matrixAutoUpdate = false;
+      chunks[Math.max(0, Math.min(chunks.length - 1, Math.floor((S0 + m.row * ROW + 1) / CH) + 1))].group.add(m);
     }
+  }
+  const groundAt = (s, side, o) => { // height of a gentle bank, for standing things on
+    const p = shape(s, side); let i = 1; while (i < p.length - 1 && p[i][0] < o) i++;
+    return mix(p[i - 1][1], p[i][1], Math.max(0, Math.min(1, (o - p[i - 1][0]) / (p[i][0] - p[i - 1][0]))));
+  };
+  const blob = (s, d, r, k = 0.45, y = baseY(s) + 0.03) => {
+    const b = at(s).shade, dark = new THREE.Color(1 - k, 1 - k * 0.92, 1 - k * 0.8), w = C(0xffffff);
+    for (let i = 0; i < 9; i++) { const a = i / 9 * 6.2832, e = (i + 1) / 9 * 6.2832, q = t => { const ss = s - Math.sin(t) * r; return P(ss, d + Math.cos(t) * r, y + baseY(ss) - baseY(s)); }; b.tri(P(s, d, y), q(a), q(e), dark, w, w); }
+  };
+  const rocky = (s, d, y, r, seed, key = 'stone', col = tint) => at(s)[key].geo(boulder(Math.floor(seed * 6)), M(centerX(s) + d, y, -s, seed * 6, seed * 17, seed * 3, r, r * (0.7 + seed * 0.3), r * 0.9), col, 0);
+
+  // ---- things standing beside the run ---------------------------------------
+  const trees = [];
+  const lamp = (s, side, color, h = 5.2) => {
+    const b = at(s), x = centerX(s) + side * (halfWidth(s) + EDGE + 0.75), y = baseY(s) + 0.35, dark = C(0x2a2f3a), c = C(color);
+    b.metal.geo(new THREE.CylinderGeometry(0.055, 0.1, h, 8), M(x, y + h / 2, -s), dark);
+    b.metal.geo(new THREE.BoxGeometry(1.5, 0.07, 0.1), M(x - side * 0.7, y + h, -s, 0, 0, side * 0.06), dark);
+    b.metal.geo(new THREE.BoxGeometry(0.62, 0.09, 0.26), M(x - side * 1.3, y + h - 0.03, -s), dark);
+    b.glow.geo(new THREE.BoxGeometry(0.52, 0.03, 0.2), M(x - side * 1.3, y + h - 0.09, -s), c.clone().multiplyScalar(5));
+    const cx = x - side * 1.3 - centerX(s), pool = c.clone().multiplyScalar(0.17), cone = c.clone().multiplyScalar(0.022);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832, e = (i + 1) / 12 * 6.2832, r = 3.6, q = t => { const ss = s - Math.sin(t) * r; return P(ss, cx + Math.cos(t) * r, baseY(ss) + 0.06); }; b.add.tri(P(s, cx, baseY(s) + 0.06), q(a), q(e), pool, black, black); b.add.tri(V(x - side * 1.3, y + h - 0.1, -s), q(a), q(e), cone, black, black); }
+  };
+  const front = (b, x, y, z, w, h, d, seed, lit, ry = 0) => { // a block with windows on every side
+    const fw = 3.1, fh = 3.3, kind = hash(seed, 2) > 0.5 ? 0.8 : 0.2, c = new THREE.Color(kind, lit, hash(seed, 9)), m = M(x, y, z, 0, ry), q = (a, bb, cc, dd, u, v) => b.front.quad(...[a, bb, cc, dd].map(p => p.applyMatrix4(m)), c, c, c, c, [[0, 0], [u, 0], [u, v], [0, v]]);
+    const nx = Math.max(1, Math.round(w / fw)), nz = Math.max(1, Math.round(d / fw)), ny = Math.max(1, Math.round(h / fh)), X = w / 2, Z = d / 2;
+    q(V(-X, 0, Z), V(X, 0, Z), V(X, h, Z), V(-X, h, Z), nx, ny); q(V(X, 0, -Z), V(-X, 0, -Z), V(-X, h, -Z), V(X, h, -Z), nx, ny);
+    q(V(X, 0, Z), V(X, 0, -Z), V(X, h, -Z), V(X, h, Z), nz, ny); q(V(-X, 0, -Z), V(-X, 0, Z), V(-X, h, Z), V(-X, h, -Z), nz, ny);
+    const stone = C(0x3a3d48);
+    b.metal.geo(new THREE.BoxGeometry(w + 0.5, 0.5, d + 0.5), m.clone().multiply(M(0, h + 0.1, 0)), stone);
   };
   const tower = (s, side, out, w, h, seed, base) => {
-    const x = centerX(s) + side * (halfWidth(s) + out + w / 2), y = baseY(s) + base;
-    const b = at(s);
-    b.prop.geo(new THREE.BoxGeometry(w, h, w * 0.85), M(x, y + h / 2, -s), C(0x151c40).lerp(C(0x332258), hash(seed, 2)), 0.25);
-    b.prop.geo(new THREE.BoxGeometry(w * 1.04, 0.5, w * 0.89), M(x, y + h + 0.25, -s), C(0xc8d4f0));
-    const lit = [C(0x35e8ff), C(0xff4ae8), C(0xffd890), C(0x8a6cff)][Math.floor(hash(seed, 5) * 4)];
-    const face = x - side * (w / 2 + 0.05);
-    for (let yy = 1.5; yy < h - 1; yy += 2.2) for (let zz = -w * 0.3; zz <= w * 0.31; zz += w * 0.2) {
-      if (hash(seed + yy, zz) < 0.55) continue;
-      b.glow.geo(new THREE.PlaneGeometry(w * 0.11, 0.8), M(face, y + yy, -s + zz, 0, -side * Math.PI / 2), lit.clone().multiplyScalar(0.5 + hash(seed, yy) * 0.9));
+    const b = at(s), d = w * (0.8 + hash(seed, 12) * 0.35), x = centerX(s) + side * (halfWidth(s) + out + w / 2), y = baseY(s) + base;
+    const lit = 0.16 + hash(seed, 5) * 0.34, stone = C(0x34363f);
+    front(b, x, y, -s, w, h, d, seed, lit);
+    if (h > 22 && hash(seed, 6) > 0.4) front(b, x, y + h, -s, w * 0.66, h * 0.4, d * 0.66, seed + 1, lit);
+    else { // the clutter of a roof
+      b.metal.geo(new THREE.BoxGeometry(w * 0.3, 2.2, d * 0.3), M(x + w * 0.15, y + h + 1.3, -s), stone);
+      b.metal.geo(new THREE.CylinderGeometry(0.05, 0.08, 7, 5), M(x - w * 0.25, y + h + 3.6, -s), stone); b.glow.geo(new THREE.SphereGeometry(0.14, 6, 5), M(x - w * 0.25, y + h + 7.1, -s), C(0xff2a2a).multiplyScalar(3));
     }
+    if (hash(seed, 3) > 0.52) { // a neon tube down one corner
+      const c = [C(0x35e8ff), C(0xff4ae8), C(0xffa040), C(0x8a6cff)][Math.floor(hash(seed, 4) * 4)];
+      b.glow.geo(new THREE.BoxGeometry(0.12, h * 0.72, 0.12), M(x - side * (w / 2 + 0.12), y + h * 0.55, -s + d / 2 + 0.1), c.multiplyScalar(2.4));
+    }
+  };
+  const shop = (s, side, out, seed) => { // lit windows at street level
+    const b = at(s), x = centerX(s) + side * (halfWidth(s) + out - 0.06), y = baseY(s) + 0.5, c = [C(0xffb060), C(0x8ae0ff), C(0xff86d8), C(0xfff0c8)][Math.floor(hash(seed, 21) * 4)];
+    const w = 5, pane = (z, l) => b.glow.quad(V(x, y + 0.5, z), V(x, y + 0.5, z - l), V(x, y + 2.6, z - l), V(x, y + 2.6, z), c.clone().multiplyScalar(0.55), c.clone().multiplyScalar(0.75), c.clone().multiplyScalar(1.3), c.clone().multiplyScalar(1.15));
+    for (let i = 0; i < 3; i++) pane(-s + w / 2 - i * 1.7, 1.55);
+    b.metal.geo(new THREE.BoxGeometry(1.1, 0.12, w + 0.6), M(x - side * 0.5, y + 2.95, -s, 0, 0, side * 0.18), C(0x4a2230));
+    b.add.quad(P(s - w / 2, side * (halfWidth(s) + out - 0.1), y + 0.04), P(s + w / 2, side * (halfWidth(s) + out - 0.1), y + 0.04), P(s + w / 2, side * (halfWidth(s) - 1.6), y - 0.42), P(s - w / 2, side * (halfWidth(s) - 1.6), y - 0.42), c.clone().multiplyScalar(0.24), c.clone().multiplyScalar(0.24), black, black);
+  };
+  const car = (s, side, seed) => { // parked and snowed in
+    const b = at(s), x = centerX(s) + side * (halfWidth(s) + EDGE + 1.5), y = baseY(s) + 0.42, c = [C(0x5a1a1e), C(0x1e3a5a), C(0x2c2e34), C(0x6a6c74)][Math.floor(hash(seed, 1) * 4)], pitch = -Math.atan(baseY(s) - baseY(s + 1));
+    const put = (key, g, dx, dy, dz, col) => b[key].geo(g, M(x, y, -s, pitch).multiply(M(dx, dy, dz)), col);
+    put('metal', new THREE.BoxGeometry(1.75, 0.62, 4.1), 0, 0.5, 0, c); put('metal', new THREE.BoxGeometry(1.5, 0.55, 2.1), 0, 1.06, 0.15, C(0x0c0e14));
+    for (const dx of [-0.8, 0.8]) for (const dz of [-1.3, 1.3]) put('metal', new THREE.CylinderGeometry(0.33, 0.33, 0.22, 12).rotateZ(Math.PI / 2), dx, 0.28, dz, C(0x0a0a0c));
+    put('ice', new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.4).scale(0.86, 0.26, 1.15), 0, 1.28, 0.15, C(0xe8f0ff)); put('ice', new THREE.SphereGeometry(1, 10, 5, 0, 6.2832, 0, 1.4).scale(0.8, 0.16, 0.6), 0, 0.78, -1.45, C(0xe8f0ff));
   };
   const BILLS = ['ICE COLA', 'VOLT', 'KOZY', 'NOVA', 'ARCTIC FM', 'SNOWMART'];
   const billboard = (s, side, n) => {
-    const c = document.createElement('canvas'); c.width = 256; c.height = 128;
-    const g = c.getContext('2d');
-    const col = ['#3df2ff', '#ff3df0', '#c2ff3d', '#ffd23d'][n % 4];
-    g.fillStyle = '#0a0626'; g.fillRect(0, 0, 256, 128);
-    g.strokeStyle = col; g.lineWidth = 10; g.strokeRect(8, 8, 240, 112);
-    g.fillStyle = col; g.font = 'italic bold 44px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(BILLS[n % BILLS.length], 128, 66);
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    const g = c.getContext('2d'), col = ['#3df2ff', '#ff3df0', '#c2ff3d', '#ffd23d'][n % 4];
+    const bg = g.createLinearGradient(0, 0, 512, 256); bg.addColorStop(0, '#0a0626'); bg.addColorStop(1, ['#0c3a5a', '#4a0a4a', '#1e4a12', '#5a3a08'][n % 4]); g.fillStyle = bg; g.fillRect(0, 0, 512, 256);
+    g.shadowColor = col; g.shadowBlur = 26; g.fillStyle = col; g.font = 'italic bold 84px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(BILLS[n % BILLS.length], 256, 118); g.fillRect(96, 186, 320, 6);
+    g.shadowBlur = 0; g.fillStyle = 'rgba(0,0,0,.28)'; for (let y = 0; y < 256; y += 4) g.fillRect(0, y, 512, 1.4);
     const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.5), new THREE.MeshBasicMaterial({ map, color: new THREE.Color(1.6, 1.6, 1.6) }));
-    m.position.set(centerX(s) + side * (halfWidth(s) + 3.5), baseY(s) + 7 + (n % 3) * 2.5, -s);
-    m.rotation.y = -side * 0.55;
-    root.add(m);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.5), new THREE.MeshBasicMaterial({ map, color: new THREE.Color(1.35, 1.35, 1.35) }));
+    const x = centerX(s) + side * (halfWidth(s) + 3.8), y = baseY(s) + 7 + (n % 3) * 2.5, turn = -side * 0.55, b = at(s), f = M(x, y, -s, 0, turn);
+    m.position.set(x, y, -s); m.rotation.y = turn; at(s).group.add(m);
+    b.metal.geo(new THREE.BoxGeometry(9.4, 4.9, 0.4), f.clone().multiply(M(0, 0, -0.24)), C(0x2a2d36));
+    for (const e of [-3, 3]) b.metal.geo(new THREE.CylinderGeometry(0.14, 0.18, y - baseY(s) + 1, 8), f.clone().multiply(M(e, -(y - baseY(s)) / 2 - 1, -0.4)), C(0x2a2d36));
   };
 
-  // ---- the sides -----------------------------------------------------------
-  for (let s = -60; s < LENGTH + 220; s += 6) {
-    for (const side of [-1, 1]) {
-      const open = openAt(s, side), j = i => hash(Math.round(s) * 0.37, i * 3 + side);
-      const jn = i => hash(Math.round(s + 6) * 0.37, i * 3 + side);
-      const nc = neonAt(s, side < 0 ? 0 : 1);
-      const b = at(s + 3);
-      const sunk = gapNear(s) ? -30 : -0.2;
-      if (id === 'glacier') {
-        const prof = (jj, gapY) => [[EDGE, gapY], [EDGE + 0.2 + jj(1) * 0.5, 1.6 + jj(2)], [EDGE + 1.2 + jj(3) * 2.4, 5 + jj(4) * 3], [EDGE + 0.8 + jj(5) * 3, 9 + jj(6) * 5], [EDGE + 6 + jj(7) * 5, 13 + jj(8) * 7]];
-        const [c0, c1, c2, c3] = theme.wallTint.map(C);
-        strip(b.lit, side, s, s + 6, prof(j, sunk), prof(jn, gapNear(s + 6) ? -30 : -0.2), [c0.lerp(nc, 0.55), c1.lerp(nc, 0.28), c2.lerp(nc, 0.1), c3]);
-        if (hash(s, side * 9) > 0.72) { // embedded ice shards
-          const h = 2 + hash(s, 4) * 5;
-          b.lit.geo(new THREE.ConeGeometry(0.9, h, 4), M(centerX(s) + side * (halfWidth(s) + EDGE + 1.4), baseY(s) + h * 0.3, -s, hash(s, 5) * 0.4 - 0.2, hash(s, 6) * 3, -side * 0.45), C(0x3a74bd).lerp(nc, 0.4), 0.35);
+  for (let s = -60; s < LENGTH + 220; s += 6) for (const side of [-1, 1]) {
+    const open = openAt(s, side) || openAt(s + 6, side), b = at(s);
+    const x0 = centerX(s), hw = halfWidth(s), r = i => hash(s * 0.37, i * 3 + side);
+    if (id !== 'city' && !open && !gapNear(s) && !tunnelNear(s, 4)) for (let i = 0; i < 2; i++) if (r(20 + i) > 0.52) { // fallen stone along the foot of the slope
+      const q = 0.18 + Math.pow(r(24 + i), 3) * 0.95, o = EDGE + 0.55 + q * 0.7 + r(26 + i) * 0.5, ss = s + r(28 + i) * 5; if (openAt(ss, side) || gapNear(ss)) continue;
+      rocky(ss, side * (halfWidth(ss) + o), baseY(ss) + 0.35 + q * 0.25, q, r(30 + i), id === 'glacier' && i ? 'ice' : 'stone', id === 'glacier' && i ? tint : id === 'glacier' ? C(0x4a4c58) : tint);
+    }
+    if (id === 'glacier' || id === 'apocalypse') {
+      const each = id === 'glacier' ? 138 : 96;
+      if (!open && !tunnelNear(s, 14) && Math.abs(s % each) < 1 && side === (Math.round(s / each) % 2 ? 1 : -1)) { // a frozen waterfall: a wall of organ pipes
+        for (let i = 0; i < 26; i++) {
+          const ss = s + i * 0.55, h = 7 + r(40 + i) * 6 * Math.sin(Math.PI * (i + 1) / 27) + 2, w = 0.28 + r(70 + i) * 0.42;
+          at(ss).ice.geo(new THREE.CylinderGeometry(w, w * 0.45, h, 7, 3), M(centerX(ss) + side * (halfWidth(ss) + EDGE + 1.0 + r(90 + i) * 0.9), baseY(ss) + h / 2 - 0.2 + (r(50 + i) > 0.75 ? 2 : 0), -ss, r(60 + i) * 0.06 - 0.03, i, side * -0.03), new THREE.Color(...land.ice).multiplyScalar(1.3 + r(33 + i) * 0.7), 0);
         }
-        if (s % 138 === 0 && side === (s % 276 ? 1 : -1)) { // frozen waterfall
-          const w = halfWidth(s) + EDGE + 0.6, top = baseY(s) + 12;
-          for (let i = 0; i < 9; i++) {
-            const h = 8 + hash(s, i) * 5, ss = s + i * 0.8, xx = side * (w + 0.5 + hash(i, s) * 0.8);
-            b.prop.geo(new THREE.ConeGeometry(0.55, h, 5), M(centerX(ss) + xx, top - h / 2, -ss, Math.PI, hash(i) * 3, 0), C(0xbfe8ff), 0.3);
-            b.add.quad(P(ss, xx - side * 0.6, top), P(ss + 0.7, xx - side * 0.6, top), P(ss + 0.7, xx - side * 0.6, top - h), P(ss, xx - side * 0.6, top - h), C(0x2a6a9a), C(0x2a6a9a), black, black);
-          }
-        }
-      } else if (open) {
-        cliff(s, side);
-        if (id === 'city') { // other rooftops far below
-          if (s % 18 === 0) tower(s, side, 5 + hash(s, side) * 9, 6 + hash(s, 3) * 5, 14, s + side, -34 + hash(s, 4) * 14);
-        } else if (s % 24 === 0) {
-          const h = 14 + hash(s, side) * 20;
-          b.prop.geo(new THREE.ConeGeometry(6 + hash(s, 2) * 6, h, 5), M(centerX(s) + side * (halfWidth(s) + 16 + hash(s, 7) * 20), baseY(s) - 30 + h / 2 - 8, -s, 0, hash(s, 8) * 3), C(theme.wallTint[id === 'inferno' ? 1 : 2]), 0.6);
-        }
-      } else if (id === 'forest') {
-        const bank = jj => [[EDGE, -0.2], [EDGE + 1.5, 0.7 + jj(1) * 0.7], [EDGE + 6, 1 + jj(2)], [EDGE + 34, 2 + jj(3) * 3]];
-        const col = [C(0x7fa8b0), C(0x4a7078), C(0x1c3a40)];
-        strip(b.lit, side, s, s + 6, bank(j), bank(jn), col);
-        const village = inSection(s, 'ABANDONED VILLAGE');
-        const lake = inSection(s, 'FROZEN LAKE');
-        for (let k = 0; k < (lake ? 2 : 4); k++) {
-          if (village && k < 2) continue;
-          const ss = s + hash(s, k + side) * 6, out = EDGE + 1.2 + k * 3.6 + hash(s, k * 7 + side) * 3 + (lake ? 6 : 0);
-          pine(b.prop, centerX(ss) + side * (halfWidth(ss) + out), baseY(ss) + 0.5 + Math.min(2, out * 0.08), -ss, 5 + hash(s, k + 9) * 6 + k * 1.2, hash(s, k * 3 + side));
-        }
-        if (village && s % 18 === 0) { // cabins nobody lives in any more
-          const x = centerX(s) + side * (halfWidth(s) + EDGE + 3), y = baseY(s) + 0.6, h = 2.6 + hash(s, side) * 1.6;
-          b.prop.geo(new THREE.BoxGeometry(4.2, h, 5), M(x, y + h / 2, -s), C(0x3a281e), 0.45);
-          b.prop.geo(new THREE.CylinderGeometry(0.05, 3.6, 2, 4), M(x, y + h + 0.9, -s, 0, Math.PI / 4, hash(s, 2) * 0.18 - 0.09, 1, 1, 1.15), C(0xb8ccd8), 0.3);
-          if (hash(s, side * 3) > 0.45) b.glow.geo(new THREE.PlaneGeometry(0.8, 0.9), M(x - side * 2.12, y + 1.3, -s, 0, -side * Math.PI / 2), C(0xffb040).multiplyScalar(1.5));
-        }
-        if (s % 90 === 0 && side < 0 && inSection(s, 'FALLEN GIANTS')) { // a giant lying right over the trail
-          const w = halfWidth(s) + 9;
-          b.prop.geo(new THREE.CylinderGeometry(1.1, 1.6, w * 2, 7), M(centerX(s), baseY(s) + 7.5, -s, 0, 0.25, Math.PI / 2 - 0.06), C(0x4a3426), 0.4);
-          for (let k = 0; k < 6; k++) b.prop.geo(new THREE.ConeGeometry(0.3, 2.2, 4), M(centerX(s) - w + k * w * 0.4, baseY(s) + 6.4, -s - 0.5, 0, 0, Math.PI + (hash(s, k) - 0.5)), C(0x35261c));
-        }
-      } else if (id === 'inferno') {
-        const prof = (jj, gapY) => [[EDGE, gapY], [EDGE + 0.3 + jj(1), 1.2 + jj(2) * 1.6], [EDGE + 1.5 + jj(3) * 3, 3.5 + jj(4) * 5], [EDGE + 7 + jj(5) * 8, 5 + jj(6) * 9]];
-        const col = theme.wallTint.slice(0, 3).map(C);
-        strip(b.lit, side, s, s + 6, prof(j, sunk), prof(jn, gapNear(s + 6) ? -30 : -0.2), col);
-        // glowing seams and lava running along the foot of the wall
-        const run = (ss, dd, yy) => P(ss, side * (halfWidth(ss) + dd), baseY(ss) + yy);
-        b.glow.quad(run(s, EDGE - 0.5, 0.05), run(s + 6, EDGE - 0.5, 0.05), run(s + 6, EDGE + 0.25, 0.3), run(s, EDGE + 0.25, 0.3), C(0xff5206).multiplyScalar(1.1 + hash(s, side) * 1.2));
-        if (hash(s, side * 5) > 0.55) {
-          const yy = 2 + hash(s, 2) * 3;
-          b.glow.quad(run(s + 1, EDGE + 1 + j(3) * 2, yy), run(s + 2.2, EDGE + 1 + j(3) * 2, yy), run(s + 4, EDGE + 0.2, 0.3), run(s + 3.2, EDGE + 0.2, 0.3), C(0xff7a14).multiplyScalar(1.8));
-        }
-        if (s % 42 === 0) b.prop.geo(new THREE.ConeGeometry(1.6, 6 + hash(s, 9) * 8, 5), M(centerX(s) + side * (halfWidth(s) + 9 + hash(s, side) * 8), baseY(s) + 6, -s, 0, hash(s) * 3, (hash(s, 3) - 0.5) * 0.4), C(0x1c1218), 0.5);
-      } else if (id === 'city') {
-        const kerb = [[EDGE, sunk], [EDGE + 0.1, 0.5], [EDGE + 4, 0.6]];
-        strip(b.lit, side, s, s + 6, kerb, kerb, [C(0x2a3266), C(0x8c9ac8)]);
-        if (s % 12 === 0) tower(s, side, 3 + hash(s, side) * 5, 6 + hash(s, 3) * 4, 12 + hash(s, side * 7) * 30, s * 3 + side, -1);
-        if (s % 36 === 0 && hash(s, side) > 0.35) { // street lamp
-          const x = centerX(s) + side * (halfWidth(s) + EDGE + 0.7), y = baseY(s);
-          b.prop.geo(new THREE.CylinderGeometry(0.1, 0.14, 4.4, 5), M(x, y + 2.2, -s), C(0x39406c));
-          b.glow.geo(new THREE.BoxGeometry(1, 0.14, 0.3), M(x - side * 0.45, y + 4.4, -s), C(0xa8e8ff).multiplyScalar(2));
-        }
-        if (s % 120 === 0 && side > 0 && s > 0 && !TUNNELS.some(t => s > t.s0 - 20 && s < t.s1 + 20)) billboard(s, (s / 120) % 2 ? 1 : -1, s / 120);
-        if (s % 204 === 0 && side < 0 && !TUNNELS.some(t => s > t.s0 - 20 && s < t.s1 + 20)) { // elevated railway crossing overhead
-          const w = halfWidth(s) + 10, y = baseY(s) + 10;
-          b.prop.geo(new THREE.BoxGeometry(w * 2, 0.8, 3.2), M(centerX(s), y, -s), C(0x222a58));
-          for (const e of [-1, 1]) {
-            b.prop.geo(new THREE.BoxGeometry(1, 12, 1), M(centerX(s) + e * (halfWidth(s) + 4), y - 6, -s), C(0x303a70));
-            b.glow.geo(new THREE.BoxGeometry(w * 2, 0.14, 0.1), M(centerX(s), y + 0.45, -s + e * 1.6), C(0xff3df0).multiplyScalar(2));
-          }
-          for (let k = -2; k <= 2; k++) b.glow.geo(new THREE.BoxGeometry(1.8, 0.9, 0.1), M(centerX(s) + k * 2.3, y + 1.1, -s), C(0x3df2ff).multiplyScalar(1.2));
-        }
-      } else { // apocalypse: black rock and hanging ice against the sky
-        const prof = (jj, gapY) => [[EDGE, gapY], [EDGE + 0.1 + jj(1), 1.5 + jj(2) * 1.5], [EDGE + 0.5 + jj(3) * 4, 5 + jj(4) * 5], [EDGE + 7 + jj(5) * 8, 8 + jj(6) * 12]];
-        const [c0, c1, c2] = theme.wallTint.map(C);
-        strip(b.lit, side, s, s + 6, prof(j, sunk), prof(jn, gapNear(s + 6) ? -30 : -0.2), [c1, j(9) > 0.55 ? c0 : c2, c2]);
-        if (s % 96 === 0) for (let i = 0; i < 7; i++) { // frozen waterfall
-          const ss = s + i, h = 9 + hash(s, i) * 9;
-          b.prop.geo(new THREE.ConeGeometry(0.7, h, 5), M(centerX(ss) + side * (halfWidth(ss) + EDGE + 1.2 + hash(i, s)), baseY(ss) + 9 - h / 2, -ss, Math.PI, i, 0), C(0xd8ecff), 0.25);
-        }
-        if (hash(s, side * 9) > 0.8) b.lit.geo(new THREE.ConeGeometry(1.4, 5 + hash(s, 4) * 6, 4), M(centerX(s) + side * (halfWidth(s) + EDGE + 2), baseY(s) + 2, -s, 0, hash(s, 6) * 3, -side * 0.6), c0, 0.4);
+      } else if (!open && r(9) > 0.80) { const h = 2.4 + r(4) * 4.5; b.ice.geo(spire(Math.floor(r(6) * 6)), M(x0 + side * (hw + EDGE + 1.5), baseY(s) + 0.2, -s, r(5) * 0.4 - 0.2, r(6) * 6, -side * 0.35, h * 0.17, h, h * 0.17), new THREE.Color(...land.ice), 0); }
+    } else if (id === 'forest') {
+      const village = inSection(s, 'ABANDONED VILLAGE'), lake = inSection(s, 'FROZEN LAKE');
+      for (let k = 0; k < 6; k++) {
+        if ((village || open) && k < 2) continue;
+        const ss = s + hash(s, k + side) * 6, out = open ? 14 + hash(s, k * 7 + side) * 50 : EDGE + 1.6 + (k < 4 ? k * 3.4 : 14 + (k - 4) * 13) + hash(s, k * 7 + side) * (k < 4 ? 3 : 14) + (lake ? 6 : 0), h = 5.5 + hash(s, k + 9) * 6.5 + k * 1.1 + (hash(s, k + 19) > 0.9 ? 6 : 0);
+        trees.push({ s: ss, d: side * (halfWidth(ss) + out), y: baseY(ss) + (open ? -52 + out * 0.06 : groundAt(ss, side, out) - 0.25), h, a: hash(s, k * 3 + side) * 6.28, w: 0.9 + hash(s, k + 31) * 0.35, lean: (hash(s, k + 41) - 0.5) * 0.09 });
+        if (!open && out < 9) blob(ss, side * (halfWidth(ss) + out), h * 0.24, 0.4, baseY(ss) + groundAt(ss, side, out) + 0.12);
+      }
+      if (village && s % 18 === 0 && !open) cabin(s, side);
+      if (s % 90 === 0 && side < 0 && inSection(s, 'FALLEN GIANTS')) { // a giant lying right over the trail
+        const w = hw + 9, m = M(x0, baseY(s) + 7.6, -s, 0, 0.25, Math.PI / 2 - 0.06);
+        b.wood.geo(new THREE.CylinderGeometry(0.95, 1.5, w * 2, 16, 8), m, C(0x5a4232), 0, [5, 9]);
+        for (let k = 0; k < 9; k++) b.wood.geo(new THREE.CylinderGeometry(0.03, 0.17, 2.6, 6), m.clone().multiply(M(Math.cos(k * 2.1) * 1.6, -w * 0.8 + k * w * 0.19, Math.sin(k * 2.1) * 1.6, Math.sin(k * 2.1) * 1.3, 0, -Math.cos(k * 2.1) * 1.3)), C(0x4a3628), 0, [1, 2]);
+      }
+    } else if (id === 'inferno') {
+      if (!open && !gapNear(s) && !tunnelNear(s, 0)) { // lava running along the foot of the wall
+        const run = (ss, dd, yy) => P(ss, side * (halfWidth(ss) + dd), baseY(ss) + yy), w = ss => 0.55 + 0.35 * noise(ss / 5, side), c = C(0xffffff).multiplyScalar(0.7 + r(3) * 0.6);
+        const q = [run(s, EDGE - 0.05, 0.13), run(s, EDGE + w(s), 0.30), run(s + 6, EDGE + w(s + 6), 0.30), run(s + 6, EDGE - 0.05, 0.13)]; if (side < 0) b.lava.quad(q[1], q[0], q[3], q[2], c); else b.lava.quad(...q, c);
+      }
+      if (r(5) > 0.60 && !open) { // a fall of it from a crack
+        const yy = 2.6 + r(2) * 3.5, z = s + 1 + r(7) * 3, ww = 0.35 + r(8) * 0.5, q = (ss, o, y) => P(ss, side * (halfWidth(ss) + EDGE + o), baseY(ss) + y), o = 0.75;
+        for (let i = 0; i < 8; i++) { const e = t => { const y = yy * (1 - t) + 0.15, wob = noise(t * 5, s, side) * 0.5, half = ww * (0.16 + t * 0.34 + 0.12 * noise(t * 9, s)); return [z + wob - half, z + wob + half, o + 0.95 * (1 - t) - 0.15 + 0.2 * noise(t * 6, s, 8), y]; }, A = e(i / 8), B = e((i + 1) / 8), p = [q(A[0], A[2], A[3]), q(A[1], A[2], A[3]), q(B[1], B[2], B[3]), q(B[0], B[2], B[3])]; if (side < 0) p.reverse(); at(z).lava.quad(...p, C(0xffffff).multiplyScalar(0.95)); }
+      }
+      if (s % 42 === 0) { const h = 5 + r(9) * 8; b.rock.geo(spire(Math.floor(r(1) * 6)), M(x0 + side * (hw + 9 + r(6) * 8), baseY(s) + (open ? -36 : 5), -s, 0, r(2) * 6, (r(3) - 0.5) * 0.5, h * 0.24, h * (open ? 2.6 : 1), h * 0.24), tint2); }
+    } else if (id === 'city') {
+      const metro = tunnelNear(s, 0);
+      if (open) { if (s % 18 === 0) tower(s, side, 5 + hash(s, side) * 9, 8 + hash(s, 3) * 7, 16 + r(1) * 8, s + side, -38 + hash(s, 4) * 13); }
+      else if (!metro) {
+        if (s % 12 === 0 && !openAt(s - 8, side) && !openAt(s + 8, side)) { const out = EDGE + 3.4 + r(1) * 1.4; tower(s, side, out, 9 + r(2) * 5, 13 + r(3) * r(4) * 40, s * 3 + side, -0.6); if (r(5) > 0.35) shop(s, side, out, s + side); }
+        if (s % 36 === 0) lamp(s, side, hash(s, side) > 0.5 ? 0xffc890 : 0xbfe0ff);
+        else if (r(11) > 0.72 && !gapNear(s) && s > 0) car(s, side, s + side);
+      }
+      if (s % 120 === 0 && side > 0 && s > 0 && !tunnelNear(s, 20)) billboard(s, (s / 120) % 2 ? 1 : -1, s / 120);
+      if (s % 204 === 0 && side < 0 && !tunnelNear(s, 20)) { // an elevated railway, with a train crossing
+        const w = hw + 14, y = baseY(s) + 10.4, grey = C(0x4a4c56), dark = C(0x2a2c34);
+        b.metal.geo(new THREE.BoxGeometry(w * 2, 0.7, 3.6), M(x0, y, -s), grey); for (const e of [-1.7, 1.7]) b.metal.geo(new THREE.BoxGeometry(w * 2, 0.9, 0.16), M(x0, y + 0.7, -s + e), grey);
+        for (const e of [-1, 1]) { b.metal.geo(new THREE.CylinderGeometry(0.6, 0.7, 14, 12), M(x0 + e * (hw + 4), y - 7, -s), grey); b.metal.geo(new THREE.BoxGeometry(2.2, 0.9, 3.4), M(x0 + e * (hw + 4), y - 0.7, -s), grey); b.glow.geo(new THREE.BoxGeometry(w * 2, 0.07, 0.05), M(x0, y - 0.2, -s + e * 1.84), C(0xff3df0).multiplyScalar(2)); }
+        for (let k = -1; k <= 1; k++) { b.metal.geo(new THREE.BoxGeometry(8.6, 2.5, 2.5), M(x0 + k * 9, y + 2, -s), C(0x9aa2b0)); for (let j = -3; j <= 3; j++) b.glow.geo(new THREE.BoxGeometry(0.85, 0.85, 2.56), M(x0 + k * 9 + j * 1.15, y + 2.25, -s), C(0xffe2b0).multiplyScalar(0.95)); b.metal.geo(new THREE.BoxGeometry(8.4, 0.3, 2.1), M(x0 + k * 9, y + 0.6, -s), dark); }
       }
     }
   }
+  function cabin(s, side) { // nobody lives here any more
+    const b = at(s), o = EDGE + 3.2, x = centerX(s) + side * (halfWidth(s) + o), y = baseY(s) + 0.6, h = 2.4 + hash(s, side) * 0.9, W = 4.2, D = 5.4, tilt = hash(s, 2) * 0.07 - 0.035, m = M(x, y, -s, 0, (hash(s, 5) - 0.5) * 0.3, tilt), log = C(0x5a4030), put = (key, g, mm, c, uv) => b[key].geo(g, m.clone().multiply(mm), c, 0.12, uv);
+    for (let k = 0; k < Math.floor(h / 0.32); k++) { const yy = 0.16 + k * 0.32; for (const e of [-1, 1]) { put('wood', new THREE.CylinderGeometry(0.17, 0.17, D + 0.5, 7), M(e * W / 2, yy, 0, Math.PI / 2), log, [1, 4]); put('wood', new THREE.CylinderGeometry(0.17, 0.17, W + 0.5, 7), M(0, yy + 0.16, e * D / 2, 0, 0, Math.PI / 2), log, [1, 3]); } }
+    put('wood', new THREE.BoxGeometry(W - 0.2, h, D - 0.2), M(0, h / 2, 0), C(0x1c1410));
+    const slope = 0.78, L = 3.35; // a deep fall of snow on the roof
+    for (const e of [-1, 1]) { put('wood', new THREE.BoxGeometry(L, 0.12, D + 1.3), M(e * L * 0.5 * Math.cos(slope) * 0.96, h + 1.18, 0, 0, 0, -e * slope), log, [1, 1]); put('ice', new THREE.SphereGeometry(1, 14, 8).scale(L * 0.54, 0.26, D * 0.62), M(e * L * 0.5 * Math.cos(slope) * 0.96, h + 1.36, 0, 0, 0, -e * slope), C(0xe4ecf6)); }
+    for (const e of [-1, 1]) b.wood.tri(...(e > 0 ? [V(-W / 2, h, D / 2), V(W / 2, h, D / 2), V(0, h + 2.2, D / 2)] : [V(W / 2, h, -D / 2), V(-W / 2, h, -D / 2), V(0, h + 2.2, -D / 2)]).map(p => p.applyMatrix4(m)), log, log, log, [0, 0], [2, 0], [1, 1]);
+    put('rock', new THREE.BoxGeometry(0.7, 2, 0.7), M(W * 0.25, h + 1.9, D * 0.2), tint);
+    const lit = hash(s, side * 3) > 0.4, wx = -side * (W / 2 + 0.2);
+    put('glow', new THREE.BoxGeometry(0.04, 0.8, 0.9), M(wx, h * 0.55, 0.9), lit ? C(0xffa040).multiplyScalar(1.7) : C(0x0a0d12)); for (const q of [[0.05, 0.86, 0.06, 0], [0.05, 0.06, 0.96, 0]]) put('wood', new THREE.BoxGeometry(q[0] + 0.05, q[1], q[2]), M(wx, h * 0.55, 0.9), C(0x2c2018));
+    if (lit) { const c = C(0x5a3010).multiplyScalar(0.6), at0 = side * (halfWidth(s) + o - W / 2 - 0.3), a = side * (halfWidth(s) - 2.4); b.add.quad(P(s - 1.6, at0, baseY(s) + 0.75), P(s - 0.4, at0, baseY(s) + 0.75), P(s + 0.8, a, baseY(s) + 0.05), P(s - 2.8, a, baseY(s) + 0.05), c, c, black, black); }
+    blob(s, side * (halfWidth(s) + o), 4.4, 0.45, y + 0.12);
+  }
 
-  // ---- tunnels: ribs, a roof and lights overhead ----------------------------
-  const roof = { glacier: [0x1a2c66, 0x3df2ff, 'crystal'], inferno: [0x180c10, 0xff6a14, 'lava'], city: [0x141a3c, 0xff3df0, 'metro'] }[id];
-  if (roof) for (const t of TUNNELS) {
-    const [dark, lightHex, kind] = roof, light = C(lightHex).multiplyScalar(1.8);
-    const cross = ss => {
-      const w = halfWidth(ss) + EDGE, y = baseY(ss);
-      return [[-w - 0.3, 0], [-w, 4.6], [-w * 0.5, 6.8], [0, 7.4], [w * 0.5, 6.8], [w, 4.6], [w + 0.3, 0]].map(([d, yy]) => P(ss, d, y + yy));
+  // ---- tunnels: a vault of rock, ice or concrete, with lamps -------------------
+  const VAULT = { glacier: ['ice', 0x3df2ff, 0.62], inferno: ['rock', 0xff6a14, 0.85], city: ['metal', 0xffe0c0, 0.05] }[id];
+  if (VAULT) for (const t of TUNNELS) {
+    const [key, lightHex, rough] = VAULT, light = C(lightHex), COLS = 21, R = 2.5, n = Math.ceil((t.s1 - t.s0) / R) + 1;
+    const vault = (r, c) => {
+      const s = Math.min(t.s1, t.s0 + r * R), a = Math.PI * c / (COLS - 1), w = halfWidth(s) + EDGE + 0.45, y = baseY(s);
+      let x = -Math.cos(a), h = Math.sin(a); const sq = key === 'metal' ? 0.55 : 0.8; x = Math.sign(x) * Math.pow(Math.abs(x), sq); h = Math.pow(h, key === 'metal' ? 0.72 : 0.85);
+      const bump = (0.5 + 0.5 * fbm(s / 5, a * 3, 4, 3)) * rough * 2.2 + Math.abs(noise(s / 13, a * 2, 9)) * rough * 2, k = 1 + bump * 0.16;
+      const p = P(s, x * w * (1 + bump * 0.11), y - 0.35 + h * 7.9 * k), base = (key === 'ice' ? new THREE.Color(...land.ice) : key === 'rock' ? tint.clone() : C(0x6a6e78)), lampAt = Math.exp(-Math.pow((h - 0.62) * 3.2, 2)) * (key === 'metal' ? 0.34 : 0.26) * (0.6 + 0.4 * Math.cos((s - t.s0) / 12 * 6.2832)) + (key === 'rock' ? Math.exp(-h * 5) * 0.4 : 0.02);
+      return Object.assign(p, { c: base.multiplyScalar(0.62 + 0.4 * noise(s / 6, a * 2)), g: [light.r * lampAt, light.g * lampAt, light.b * lampAt] });
     };
-    for (let s = t.s0; s < t.s1; s += 6) {
-      const e = Math.min(t.s1, s + 6), A = cross(s), B = cross(e), b = at(s + 3);
-      for (let i = 0; i < A.length - 1; i++) {
-        // leave the occasional slot open to the sky
-        if (kind !== 'metro' && (i === 2 || i === 3) && Math.floor(s / 6) % 7 === 3) continue;
-        b.prop.quad(A[i], B[i], B[i + 1], A[i + 1], C(dark).multiplyScalar(0.7 + hash(s, i) * 0.8));
-      }
-      for (const i of [1, 5]) b.glow.geo(new THREE.BoxGeometry(0.18, 0.18, (e - s) * 0.9), M((A[i].x + B[i].x) / 2, (A[i].y + B[i].y) / 2 - 0.1, (A[i].z + B[i].z) / 2), light);
-      if (Math.floor(s / 6) % 3 === 0) {
-        if (kind === 'crystal') for (let k = 1; k < 6; k += 2) b.glow.geo(new THREE.ConeGeometry(0.3, 1 + hash(s, k), 5), M(A[k].x, A[k].y - 0.7, A[k].z, Math.PI), C(0x35a8e0).multiplyScalar(1.3), 0.6);
-        else for (let i = 0; i < A.length - 1; i++) b.glow.quad(A[i], V(A[i].x, A[i].y, A[i].z - 0.3), V(A[i + 1].x, A[i + 1].y, A[i + 1].z - 0.3), A[i + 1], light.clone().multiplyScalar(0.55));
-      }
+    for (const m of sheet(n, COLS, vault, true, materials[key === 'ice' ? 'ice' : key], 40)) { m.receiveShadow = false; m.matrixAutoUpdate = false; root.add(m); }
+    for (let s = t.s0 + 3; s < t.s1; s += 12) for (const e of [-1, 1]) { // a cage lamp every few metres
+      const b = at(s), x = centerX(s) + e * (halfWidth(s) + EDGE - 0.1), y = baseY(s) + 4.6;
+      b.metal.geo(new THREE.BoxGeometry(0.3, 0.3, 1.5), M(x + e * 0.12, y, -s), C(0x2a2d34)); b.glow.geo(new THREE.BoxGeometry(0.1, 0.14, 1.3), M(x - e * 0.08, y, -s), light.clone().multiplyScalar(3.4));
     }
-    for (const s of [t.s0, t.s1]) { // the mouth
-      const A = cross(s), b = at(s);
-      for (let i = 0; i < A.length - 1; i++) {
-        const up = p => V(p.x * 1 + (p.x - centerX(s)) * 0.35, p.y + 3, p.z);
-        b.prop.quad(A[i], A[i + 1], up(A[i + 1]), up(A[i]), C(dark).multiplyScalar(1.4));
-        b.glow.quad(A[i], A[i + 1], V(A[i + 1].x, A[i + 1].y + 0.25, A[i + 1].z), V(A[i].x, A[i].y + 0.25, A[i].z), light);
-      }
-    }
-  }
-
-  // ---- light shafts ----------------------------------------------------------
-  if (id === 'forest' || id === 'glacier' || id === 'apocalypse') {
-    const tint = C({ forest: 0x10261f, glacier: 0x0c1c34, apocalypse: 0x1c2638 }[id]);
-    for (let s = 60; s < LENGTH; s += id === 'forest' ? 44 : 110) {
-      if (TUNNELS.some(t => s > t.s0 - 8 && s < t.s1 + 8)) continue;
-      const d = (hash(s, 41) - 0.5) * halfWidth(s) * 1.6, w = 1 + hash(s, 42) * 1.8, y = baseY(s);
-      const lean = id === 'glacier' ? 3 : -5;
-      at(s).add.quad(V(centerX(s) + d - w, y, -s), V(centerX(s) + d + w, y, -s), V(centerX(s) + d + lean + w * 0.4, y + 22, -s), V(centerX(s) + d + lean - w * 0.4, y + 22, -s), tint, tint, black, black);
+    if (key === 'metal') for (let s = t.s0; s < t.s1; s += 6) for (let i = 0; i < COLS - 1; i++) { const p = vault((s - t.s0) / R, i), q = vault((s - t.s0) / R, i + 1), up = v => V(v.x + (centerX(s) - v.x) * 0.03, v.y - 0.16, v.z); at(s).metal.quad(up(p), up(q), V(up(q).x, up(q).y, q.z - 0.5), V(up(p).x, up(p).y, p.z - 0.5), C(0x50545e)); }
+    if (key === 'ice') for (let s = t.s0 + 2; s < t.s1; s += 3) { const c = 4 + Math.floor(hash(s, 1) * 13), p = vault((s - t.s0) / R, c), h = 0.7 + hash(s, 2) * 1.5; at(s).ice.geo(spire(Math.floor(hash(s, 3) * 6)), M(p.x, p.y + 0.1, p.z, Math.PI, s, 0, 0.16 + h * 0.06, h, 0.16 + h * 0.06), new THREE.Color(...land.ice).multiplyScalar(1.5)); }
+    for (const [s, dir] of [[t.s0, 1], [t.s1, -1]]) { // the mouth, set in a cliff
+      const r = dir > 0 ? 0 : n - 1, ringAt = (k, c) => { const p = vault(r, c); if (!k) return p; const x = p.x - centerX(s), y = p.y - baseY(s), g = 1 + k * 0.30; return V(centerX(s) + x * g + noise(c, k, s) * k * 0.4 * rough, baseY(s) + y * g + k * 1.1 + noise(c * 0.8, k + 5, s) * k * 0.9 * rough, p.z + dir * (k * 0.35 - Math.abs(noise(c * 0.7, k, 3)) * k * 0.9 * rough) * (k ? 1 : 0)); };
+      const col = key === 'metal' ? C(0x565a64) : key === 'ice' ? new THREE.Color(...land.tint) : tint;
+      for (let k = 0; k < 7; k++) for (let c = 0; c < COLS - 1; c++) { const q = [ringAt(k, c), ringAt(k, c + 1), ringAt(k + 1, c + 1), ringAt(k + 1, c)]; if (dir > 0) q.reverse(); at(s)[key].quad(...q, col); }
+      for (let c = 1; c < COLS - 2; c++) { const p = ringAt(0, c), q = ringAt(0, c + 1), z = dir * 0.15; at(s).glow.quad(V(p.x, p.y + 0.02, p.z + z), V(q.x, q.y + 0.02, q.z + z), V(q.x, q.y + 0.13, q.z + z), V(p.x, p.y + 0.13, p.z + z), light.clone().multiplyScalar(1.8)); }
     }
   }
 
   // ---- what lies under the run ------------------------------------------------
-  let floorPlane = null;
-  if (id === 'inferno' || id === 'city' || id === 'apocalypse') {
-    const b = new Builder();
-    for (let s = -60; s < LENGTH + 200; s += 8) {
-      if (!OPEN.some(o => s > o.s0 - 40 && s < o.s1 + 40)) continue;
-      const y = ss => baseY(ss) - 34;
-      for (let i = -6; i < 6; i++) {
-        const d0 = i * 9, d1 = d0 + 9;
-        const col = id === 'inferno' ? C(0xff4a04).multiplyScalar(0.35 + hash(Math.floor(s / 8), i) * 1.3)
-          : id === 'city' ? (hash(Math.floor(s / 8), i) > 0.86 ? C(0xffb040) : C(0x0a0c22))
-            : C(0x2a3c66).multiplyScalar(0.7 + hash(Math.floor(s / 8), i) * 0.6);
-        b.quad(P(s, d0, y(s)), P(s, d1, y(s)), P(s + 8, d1, y(s + 8)), P(s + 8, d0, y(s + 8)), col);
-      }
+  if (id === 'inferno' || id === 'city') for (let s = -60; s < LENGTH + 200; s += 8) {
+    if (!OPEN.some(o => s > o.s0 - 40 && s < o.s1 + 40)) continue;
+    const y = ss => baseY(ss) - 41, b = at(s), hot = C(0xffffff).multiplyScalar(0.85);
+    if (id === 'inferno') b.lava.quad(P(s, -160, y(s)), P(s, 160, y(s)), P(s + 8, 160, y(s + 8)), P(s + 8, -160, y(s + 8)), hot);
+    else for (let i = -5; i <= 5; i++) { // traffic far below
+      const d = i * 14 + 7; for (let k = 0; k < 2; k++) if (hash(s + k, i) > 0.35) { const c = (k ? C(0xfff0d0) : C(0xff3020)).multiplyScalar(1.1 + hash(s, i)), ss = s + hash(s, i + k) * 7, w = d + (k ? 1.6 : -1.6); b.glow.geo(new THREE.BoxGeometry(1.3, 0.2, 0.3), M(centerX(ss) + w, y(ss) + 0.5, -ss), c); }
+      if (hash(s, i + 40) > 0.6) b.glow.geo(new THREE.BoxGeometry(0.5, 0.2, 0.5), M(centerX(s) + d + 5, y(s) + 5, -s), C(0xffb060).multiplyScalar(2));
     }
-    floorPlane = b.build(materials.glow, false);
-    if (floorPlane) root.add(floorPlane);
   }
 
-  const sky = createSky(theme.sky); root.add(sky);
-  const backdrop = createBackdrop(id, theme); root.add(backdrop);
+  // ---- the trees, drawn many at once --------------------------------------------
+  const groves = [];
+  let parts = null;
+  if (trees.length) {
+    parts = pine(renderer); for (const g of [parts.near, parts.trunk, parts.far]) g.shared = true;
+    const G = 32, by = new Map();
+    for (const t of trees) { const k = Math.floor(t.s / G); if (!by.has(k)) by.set(k, []); by.get(k).push(t); }
+    const o = new THREE.Object3D();
+    for (const [k, list] of by) {
+      const make = (geo, mat, cast) => { const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((t, i) => { o.position.set(centerX(t.s) + t.d, t.y, -t.s); o.rotation.set(t.lean, t.a, t.lean); o.scale.set(t.h * t.w, t.h, t.h * t.w); o.updateMatrix(); m.setMatrixAt(i, o.matrix); }); m.computeBoundingSphere(); m.castShadow = cast; m.matrixAutoUpdate = false; m.visible = false; root.add(m); return m; };
+      groves.push({ s: (k + 0.5) * G, near: [make(parts.near, parts.needles, shadows), make(parts.trunk, parts.bark, false)], far: make(parts.far, parts.flat, false) });
+    }
+  }
+
+  const sky = createSky(id, land, theme.aurora); root.add(sky);
+  let env = null, gone = false;
+  const ready = Promise.all([sky.ready, surfaces]).then(() => { if (gone) return; if (parts) parts.photo(); env = reflectSky(renderer, sky); });
 
   return {
-    update(t) { sky.material.uniforms.time.value = t; },
-    follow(camera) {
-      sky.position.copy(camera.position);
-      backdrop.position.set(camera.position.x, camera.position.y - 30, camera.position.z);
+    ready, get environment() { return env ? env.texture : null; },
+    update(t) { clock.value = t; },
+    look(viewerS, lo, hi, back) {
+      for (const g of groves) {
+        const on = g.s + 16 > lo && g.s - 16 < hi, close = on && (back ? g.s > viewerS - 26 : g.s < viewerS + (shadows ? 62 : 44));
+        g.near[0].visible = g.near[1].visible = close; g.far.visible = on && !close;
+      }
     },
+    follow(camera) { sky.position.copy(camera.position); },
+    dispose() { gone = true; env?.dispose(); sky.material.uniforms.map.value.dispose(); },
   };
-}
-
-function createSky(p) {
-  const v = a => new THREE.Vector3(...a);
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { time: { value: 0 }, low: { value: v(p.low) }, high: { value: v(p.high) }, a1: { value: v(p.a1) }, a2: { value: v(p.a2) }, aurora: { value: p.aurora }, stars: { value: p.stars }, moon: { value: p.moon } },
-    vertexShader: 'varying vec3 v; void main(){ v = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-    fragmentShader: `
-      uniform float time, aurora, stars, moon; uniform vec3 low, high, a1, a2; varying vec3 v;
-      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
-      void main(){
-        vec3 n = normalize(v);
-        float up = clamp(n.y, -0.2, 1.0);
-        vec3 col = mix(low, high, smoothstep(0.0,0.6,up));
-        float a = atan(n.x, -n.z);
-        for (int i = 0; i < 2; i++) {
-          float fi = float(i);
-          float band = 0.24 + fi*0.17 + 0.07*sin(a*3.0 + time*0.11 + fi*2.0) + 0.04*sin(a*7.0 - time*0.17);
-          float k = exp(-pow((n.y-band)*11.0, 2.0)) * (0.5 + 0.5*sin(a*23.0 + sin(a*5.0+time*0.2)*3.0));
-          k *= smoothstep(-0.01, 0.1, n.y - band + 0.08);
-          col += mix(a1, a2, fi) * k * 0.55 * aurora;
-        }
-        vec2 g = floor(vec2(a*140.0, n.y*140.0));
-        col += stars * step(0.9965, h(g)) * smoothstep(0.05,0.3,up) * (0.4 + 0.6*sin(time*2.0 + h(g+3.0)*30.0)*0.5);
-        float m = distance(n, normalize(vec3(-0.42, 0.38, -0.82)));
-        col += moon * (smoothstep(0.052, 0.046, m) * vec3(0.8,0.86,0.92) + vec3(0.14,0.2,0.3) * exp(-m*9.0));
-        gl_FragColor = vec4(col, 1.0);
-        #include <colorspace_fragment>
-      }`,
-  });
-  const m = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 12), mat);
-  m.renderOrder = -10; m.frustumCulled = false;
-  return m;
-}
-
-function createBackdrop(id, theme) {
-  const b = new Builder();
-  const ring = (n, fn) => {
-    for (let i = 0; i < n; i++) {
-      const a = i / n * Math.PI * 2, r = 250 + hash(i, 1) * 90;
-      fn(i, Math.sin(a) * r, -Math.cos(a) * r, a);
-    }
-  };
-  const mountain = (x, z, rad, h, color, cap, i) => {
-    b.geo(new THREE.ConeGeometry(rad, h, 5), M(x, h / 2 - 20, z, 0, hash(i, 4) * 3, 0), color, 0.6);
-    if (cap) b.geo(new THREE.ConeGeometry(rad * 0.34, h * 0.34, 5), M(x, h * 0.835 - 20, z, 0, hash(i, 4) * 3, 0), cap, 0.3);
-  };
-  if (id === 'glacier') ring(46, (i, x, z) => mountain(x, z, 30 + hash(i, 3) * 45, 55 + hash(i, 2) * 85, C(0x141c4a), C(0x4a62a8), i));
-  else if (id === 'forest') {
-    ring(20, (i, x, z) => mountain(x * 1.1, z * 1.1, 55 + hash(i, 3) * 40, 40 + hash(i, 2) * 50, C(0x0a1c26), C(0x1c3c48), i));
-    ring(170, (i, x, z) => b.geo(new THREE.ConeGeometry(6 + hash(i, 3) * 6, 22 + hash(i, 2) * 26, 6), M(x * 0.82, 6 + hash(i, 5) * 8, z * 0.82), C(0x06161a), 0.4));
-  } else if (id === 'inferno') {
-    ring(34, (i, x, z) => mountain(x, z, 34 + hash(i, 3) * 40, 40 + hash(i, 2) * 60, C(0x1c0a12), null, i));
-    // the volcano itself, dead ahead
-    b.geo(new THREE.CylinderGeometry(20, 130, 150, 9, 1, true), M(40, 50, -300), C(0x2a1016), 0.5);
-    b.geo(new THREE.CircleGeometry(20, 9), M(40, 125, -300, -Math.PI / 2), C(0xff7a10));
-    for (let i = 0; i < 7; i++) b.geo(new THREE.ConeGeometry(3 + hash(i) * 3, 40 + hash(i, 2) * 40, 3), M(40 + (i - 3) * 9, 90 - hash(i, 3) * 15, -238 - hash(i, 4) * 8, Math.PI - 0.45, 0, (i - 3) * 0.06), C(0xff4a08).multiplyScalar(0.8));
-    for (let i = 0; i < 14; i++) b.geo(new THREE.IcosahedronGeometry(14 + i * 2.2, 0), M(40 + Math.sin(i * 2) * 14 + i * 5, 138 + i * 9, -300), C(0x2a1420).lerp(C(0x8a3010), Math.max(0, 1 - i / 4)), 0.4);
-  } else if (id === 'city') {
-    ring(150, (i, x, z) => {
-      const w = 12 + hash(i, 3) * 16, h = 40 + hash(i, 2) * 100;
-      const px = x * (0.75 + hash(i, 7) * 0.3), pz = z * (0.75 + hash(i, 7) * 0.3);
-      b.geo(new THREE.BoxGeometry(w, h, w), M(px, h / 2 - 25, pz, 0, hash(i, 4), 0), C(0x0e1234).lerp(C(0x241446), hash(i, 6)), 0.25);
-      const lit = [C(0x35e8ff), C(0xff4ae8), C(0xffd890)][i % 3];
-      for (let k = 0; k < 7; k++) b.geo(new THREE.BoxGeometry(1.6, 1.6, 1.6), M(px - Math.sign(px) * w * 0.55, hash(i, k) * h - 25, pz + (hash(k, i) - 0.5) * w), lit);
-      if (i % 9 === 0) b.geo(new THREE.BoxGeometry(1, 26, 1), M(px, h - 12, pz), lit);
-    });
-  } else {
-    ring(52, (i, x, z) => mountain(x, z, 28 + hash(i, 3) * 40, 90 + hash(i, 2) * 130, C(0x1c2a50), C(0x8ca4d0), i));
-  }
-  const m = b.build(new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }), false);
-  m.renderOrder = -9; m.frustumCulled = false;
-  return m;
 }

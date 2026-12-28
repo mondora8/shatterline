@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const out = process.argv[2], G = 'window.__shatterline', errors = [];
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-const p = await b.newPage({ viewport: { width: 800, height: 450 } }); p.setDefaultTimeout(9000);
+const p = await b.newPage({ viewport: { width: 800, height: 450 } }); p.setDefaultTimeout(20000); await p.addInitScript(() => { window.SHATTERLINE_DRAWS = 3; });
 p.on('pageerror', e => errors.push(e.message));
 await p.goto('file://' + new URL('../dist/index.html', import.meta.url).pathname); await p.waitForTimeout(800);
 const check = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? 'ok  ' : 'FAIL', what, ok ? '' : `got ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); if (!ok) errors.push(what); };

@@ -2,14 +2,15 @@
 // plus that track's scenery and obstacles. dispose() removes it all again.
 import * as THREE from 'three';
 import {
-  LENGTH, TRACK, HAZARDS, GAPS, RAILS, PADS, SIGNS, KICKERS, CHECKPOINTS, SECTIONS, WALLS, VENTS, ICE, TUNNELS, OPEN,
-  PLATFORMS, BRIDGES, centerX, baseY, halfWidth, groundY, railD, railY, moveD, isLive, beat,
+  LENGTH, TRACK, GAPS, RAILS, PADS, SIGNS, KICKERS, CHECKPOINTS, SECTIONS, ICE, OPEN, TUNNELS,
+  centerX, baseY, halfWidth, groundY, railD, railY,
 } from './course.js';
 import { THEMES } from './themes.js';
 import { createScenery } from './scenery.js';
 import { createHazards } from './hazards.js';
+import { createMaterials, boulder } from './land.js';
 
-import { toWorld, C, hash, V, M, Builder, textTexture } from './kit.js';
+import { toWorld, C, hash, V, M, Builder, noise, textTexture } from './kit.js';
 export { toWorld };
 
 function signTexture(kind) {
@@ -38,19 +39,18 @@ function signTexture(kind) {
   });
 }
 
-export function createWorld(scene) {
-  const theme = THEMES[TRACK.id];
+const KEYS = ['rock', 'stone', 'ice', 'wood', 'metal', 'front', 'lava', 'glow', 'add', 'shade'];
+export function createWorld(scene, renderer, shadows) {
+  const theme = THEMES[TRACK.id], land = theme.land;
   const root = new THREE.Group();
   scene.add(root);
-  const lit = new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, specular: theme.shine[0], shininess: theme.shine[1] });
-  const prop = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  const glow = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  const add = new THREE.MeshBasicMaterial({
-    vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-  });
+  const materials = createMaterials(land);
   const CH = 100;
   const chunks = [];
-  for (let i = -1; i <= Math.ceil((LENGTH + 250) / CH); i++) chunks[i + 1] = { lit: new Builder(), prop: new Builder(), glow: new Builder(), add: new Builder() };
+  for (let i = -1; i <= Math.ceil((LENGTH + 250) / CH); i++) {
+    const g = new THREE.Group(); g.matrixAutoUpdate = false; root.add(g);
+    chunks[i + 1] = { group: g, s: i * CH, ...Object.fromEntries(KEYS.map(k => [k, new Builder()])) };
+  }
   const at = s => chunks[Math.max(0, Math.min(chunks.length - 1, Math.floor(s / CH) + 1))];
   const P = (s, d, y) => toWorld(s, d, y);
 
@@ -64,160 +64,198 @@ export function createWorld(scene) {
     return c;
   };
   const openAt = (s, side) => OPEN.some(o => o.side === side && s >= o.s0 && s < o.s1);
-  // ---- snow floor ---------------------------------------------------------
-  const [snowA, snowB, groove] = theme.floor.map(C), iceCol = C(theme.ice);
-  const floorColor = (s, d, hw, k) => {
-    const col = snowA.clone().lerp(snowB, hash(s, d) * 0.9);
-    if (k) col.lerp(C(0xd4e8ff), 0.6);
-    const edge = Math.max(0, (Math.abs(d) - (hw - 3.5)) / 4.5);
-    col.lerp(neonAt(s, d < 0 ? 0 : 1), Math.min(0.62, edge * 0.55));
-    if (Math.floor(s / 12) % 2 === 0) col.lerp(groove, 0.14);
-    if (ICE.some(i => s >= i.s0 && s < i.s1)) col.lerp(iceCol, 0.7 + hash(Math.floor(s / 4), Math.floor(d / 3)) * 0.3);
-    // the city rides on buried streets: lane markings show through
-    if (TRACK.id === 'city' && Math.abs(Math.abs(d) - hw / 3) < 0.9 && Math.floor(s / 6) % 2 === 0) col.lerp(C(0xffe9a0), 0.45);
-    return col;
-  };
+  const roofed = s => TUNNELS.some(t => s >= t.s0 && s < t.s1);
+
+  // ---- the piste ----------------------------------------------------------
+  // corners are shared by position, so the light runs smoothly over them
   const gapAt = s => GAPS.filter(g => s >= g.s0 && s < g.s1);
-  for (let s = -60; s < LENGTH + 220; s += 2) {
-    const s1 = s + 2, mid = s + 1;
+  const EDGE = 1.6, STEP = 2;
+  const heightAt = ss => { // height at a row end, ignoring chasms
+    let y = baseY(ss);
+    for (const k of KICKERS) if (ss > k.s0 && ss <= k.s1) y += k.h * (ss - k.s0) / (k.s1 - k.s0);
+    return y;
+  };
+  const NIGHT = { glacier: 0.30, forest: 0.16, inferno: 0.34, city: 0.55, apocalypse: 0.05 }[TRACK.id];
+  const pistes = chunks.map(() => ({ p: [], n: [], c: [], g: [], e: [], i: [] }));
+  const white = C(0xffffff);
+  for (let s = -60; s < LENGTH + 220; s += STEP) {
+    const s1 = s + STEP, mid = s + 1;
     const hw = halfWidth(mid), hw0 = halfWidth(s), hw1 = halfWidth(s1);
     const gs = gapAt(mid);
     const marks = [-1, 1];
     for (const g of gs) for (const e of [g.d0, g.d1]) if (Math.abs(e) < hw) marks.push(e / hw);
     marks.sort((a, b) => a - b);
-    const b = at(mid).lit;
-    const kick = KICKERS.some(k => mid >= k.s0 && mid < k.s1);
-    const edgeW = 1.6;
-    const Y = (ss, d) => { // height at a row end, ignoring chasms
-      let y = baseY(ss);
-      for (const k of KICKERS) if (ss > k.s0 && ss <= k.s1) y += k.h * (ss - k.s0) / (k.s1 - k.s0);
-      return y;
+    const b = pistes[Math.max(0, Math.min(chunks.length - 1, Math.floor(mid / CH) + 1))];
+    const kick = KICKERS.some(k => mid >= k.s0 && mid < k.s1), y0 = heightAt(s + 0.001), y1 = heightAt(s1), grade = (y0 - y1) / STEP;
+    const ice = ICE.some(i => mid >= i.s0 && mid < i.s1) ? 1 : 0;
+    const corner = (ss, u, half, y) => {
+      const d = u * (half + (Math.abs(u) === 1 ? EDGE : 0)), x = centerX(ss) + d, edge = half + EDGE - Math.abs(d);
+      b.p.push(x, y, -ss);
+      const f = d / half * 0.10; // the snow banks up a touch at the sides
+      const l = 1 / Math.hypot(f, 1, grade); b.n.push(-f * l, l, -grade * l);
+      const wear = 0.93 + noise(x / 7, 0, ss / 19) * 0.07, wall = openAt(ss, d < 0 ? -1 : 1) ? 1 : 0.72 + 0.28 * Math.min(1, edge / 3), roof = roofed(ss) ? 0.42 : 1;
+      const c = wear * wall * roof;
+      b.c.push(c, c, c);
+      const nc = neonAt(ss, d < 0 ? 0 : 1), k = Math.exp(-edge / 2.1) * NIGHT + (roof < 1 ? 0.05 : 0);
+      b.g.push(nc.r * k, nc.g * k, nc.b * k);
+      b.e.push(d, edge, ice, kick ? -0.6 : 0);
+      return b.p.length / 3 - 1;
     };
     for (let m = 0; m < marks.length - 1; m++) {
       const a = marks[m], z = marks[m + 1];
-      const n = Math.max(1, Math.ceil((z - a) * hw / 2.6));
+      const n = Math.max(1, Math.ceil((z - a) * hw / 2.2));
       for (let i = 0; i < n; i++) {
         const u0 = a + (z - a) * i / n, u1 = a + (z - a) * (i + 1) / n;
         const dm = (u0 + u1) / 2 * hw;
         if (gs.some(g => dm > g.d0 && dm < g.d1)) continue;
-        const col = floorColor(mid, dm, hw, kick);
-        const w0 = u => u * (hw0 + (Math.abs(u) === 1 ? edgeW : 0));
-        const w1 = u => u * (hw1 + (Math.abs(u) === 1 ? edgeW : 0));
-        const p0 = P(s, w0(u0), Y(s, 0)), p1 = P(s, w0(u1), Y(s, 0)), p2 = P(s1, w1(u1), Y(s1, 0)), p3 = P(s1, w1(u0), Y(s1, 0));
-        b.tri(p0, p1, p2, col);
-        b.tri(p0, p2, p3, col.clone().multiplyScalar(0.94 + hash(s, u0 * 7) * 0.1));
+        const p0 = corner(s, u0, hw0, y0), p1 = corner(s, u1, hw0, y0), p2 = corner(s1, u1, hw1, y1), p3 = corner(s1, u0, hw1, y1);
+        b.i.push(p0, p1, p2, p0, p2, p3);
       }
     }
-    // cliff faces and kicker lips
-    for (const [ss, hwx] of [[s1, hw1]]) {
-      const top = Y(ss, 0);
-      let next = baseY(ss + 0.01);
-      for (const k of KICKERS) if (ss >= k.s0 && ss < k.s1) next += k.h * (ss - k.s0) / (k.s1 - k.s0);
-      if (top - next > 0.6 && !gs.length) b.quad(P(ss, -hwx - edgeW, top), P(ss, hwx + edgeW, top), P(ss, hwx + edgeW, next), P(ss, -hwx - edgeW, next), C(theme.depth[0]));
+    // lane markings on the buried streets
+    if (TRACK.id === 'city' && Math.floor(s / 6) % 2 === 0 && !gs.length) for (const e of [-1, 1]) {
+      const d = e * hw / 3, k = 0.09;
+      at(mid).add.quad(P(s, d - k, y0 + 0.02), P(s, d + k, y0 + 0.02), P(s1, d + k, y1 + 0.02), P(s1, d - k, y1 + 0.02), C(0x3c3420));
     }
+    // cliff faces and kicker lips
+    const top = heightAt(s1);
+    let next = baseY(s1 + 0.01);
+    for (const k of KICKERS) if (s1 >= k.s0 && s1 < k.s1) next += k.h * (s1 - k.s0) / (k.s1 - k.s0);
+    if (top - next > 0.6 && !gs.length) at(mid)[TRACK.id === 'glacier' || TRACK.id === 'apocalypse' ? 'ice' : 'rock'].quad(P(s1, -hw1 - EDGE, top), P(s1, hw1 + EDGE, top), P(s1, hw1 + EDGE, next), P(s1, -hw1 - EDGE, next), rockTint());
 
-    // neon strip with halo along both edges
+    // a rope of light on stakes along both edges
     if (s % 6 === 0) for (const side of [-1, 1]) {
       const nc = neonAt(s, side < 0 ? 0 : 1);
-      const gb = at(s + 3);
-      const strip = ss => P(ss, side * (halfWidth(ss) + edgeW + 0.1), baseY(ss) + (openAt(ss, side) ? 0.15 : 1.05));
+      const gb = at(s + 3), open = openAt(s, side);
+      const strip = ss => P(ss, side * (halfWidth(ss) + EDGE + 0.05), baseY(ss) + (open ? 0.15 : 1.0));
       const a = strip(s), z = strip(s + 6);
       const up = (p, h) => V(p.x, p.y + h, p.z);
-      const hot = nc.clone().multiplyScalar(2.2);
-      gb.glow.quad(up(a, -0.07), up(z, -0.07), up(z, 0.07), up(a, 0.07), hot);
-      const soft = nc.clone().multiplyScalar(0.3), none = C(0x000000);
-      gb.add.quad(up(a, 0.07), up(z, 0.07), up(z, 1.1), up(a, 1.1), soft, soft, none, none);
-      gb.add.quad(up(a, -0.95), up(z, -0.95), up(z, -0.07), up(a, -0.07), none, none, soft, soft);
+      const hot = nc.clone().multiplyScalar(2.6);
+      gb.glow.quad(up(a, -0.035), up(z, -0.035), up(z, 0.035), up(a, 0.035), hot);
+      const soft = nc.clone().multiplyScalar(0.16), none = C(0x000000);
+      gb.add.quad(up(a, 0.03), up(z, 0.03), up(z, 0.5), up(a, 0.5), soft, soft, none, none);
+      gb.add.quad(up(a, -0.5), up(z, -0.5), up(z, -0.03), up(a, -0.03), none, none, soft, soft);
+      if (!open) gb.metal.geo(new THREE.CylinderGeometry(0.035, 0.04, 1.35, 5), M(a.x, a.y - 0.55, a.z), C(0x30343c));
     }
   }
+  pistes.forEach((b, i) => {
+    if (!b.p.length) return;
+    const g = new THREE.BufferGeometry();
+    for (const [k, a, n] of [['position', b.p, 3], ['normal', b.n, 3], ['color', b.c, 3], ['glow', b.g, 3], ['extra', b.e, 4]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, n));
+    g.setIndex(b.i); g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, materials.floor); m.receiveShadow = true; m.matrixAutoUpdate = false; chunks[i].group.add(m);
+  });
+  function rockTint() { return new THREE.Color(...land.tint); }
 
-  // ---- chasms: glowing lips and depths ------------------------------------
-  const rim = C(theme.depth[0]), pit = C(theme.depth[1]);
-  const warn = C(0xff6200).multiplyScalar(1.9), deep = C(theme.depth[2]), black = C(0x000000);
+  // ---- chasms: broken lips and depths ---------------------------------------
+  const deepKey = TRACK.id === 'glacier' || TRACK.id === 'apocalypse' ? 'ice' : 'rock';
+  const rim = rockTint(), pit = rockTint().multiplyScalar(0.10);
+  const warn = C(0xff6200).multiplyScalar(1.9), black = C(0x000000), deep = new THREE.Color(...{ glacier: [0.015, 0.05, 0.16], forest: [0.004, 0.012, 0.016], inferno: [1.1, 0.16, 0.01], city: [0.02, 0.015, 0.05], apocalypse: [0.03, 0.06, 0.12] }[TRACK.id]);
+  // a cliff between two points of the rim, rough and stepping inwards as it drops
+  const face = (b, s0, d0, y0, s1, d1, y1, ins, ind) => {
+    const n = Math.max(1, Math.round(Math.hypot(centerX(s1) + d1 - centerX(s0) - d0, s1 - s0) / 2.2)), DEEP = [0, 1.2, 3.4, 7, 13, 26];
+    const pt = (i, k) => {
+      const t = i / n, s = s0 + (s1 - s0) * t, d = d0 + (d1 - d0) * t, h = DEEP[k], out = k ? 0.25 + noise(s * 0.9 + d * 0.7, h * 0.4, 3) * Math.min(1.5, 0.3 + h * 0.12) + h * 0.05 : 0;
+      return P(s - ins * out, d - ind * out, y0 + (y1 - y0) * t - h);
+    };
+    const shadeOf = k => rim.clone().lerp(pit, Math.min(1, DEEP[k] / 15));
+    for (let i = 0; i < n; i++) for (let k = 0; k < DEEP.length - 1; k++) b[deepKey].quad(pt(i, k), pt(i + 1, k), pt(i + 1, k + 1), pt(i, k + 1), shadeOf(k), shadeOf(k), shadeOf(k + 1), shadeOf(k + 1));
+  };
   for (const g of GAPS) {
     const d0 = Math.max(g.d0, -halfWidth(g.s0) - 1.6), d1 = Math.min(g.d1, halfWidth(g.s0) + 1.6);
     const e0 = Math.max(g.d0, -halfWidth(g.s1) - 1.6), e1 = Math.min(g.d1, halfWidth(g.s1) + 1.6);
     const lip = KICKERS.find(k => Math.abs(k.s1 - g.s0) < 0.1)?.h || 0;
-    for (const [s, a, z, off, h] of [[g.s0, d0, d1, -0.5, lip], [g.s1, e0, e1, 0.5, 0]]) {
+    for (const [s, a, z, off, h] of [[g.s0, d0, d1, -0.22, lip], [g.s1, e0, e1, 0.22, 0]]) {
       const y = baseY(s) + h + 0.04;
       const b = at(s);
       b.glow.quad(P(s + off, a, y), P(s + off, z, y), P(s, z, y), P(s, a, y), warn);
-      // face of the chasm
-      b.lit.quad(P(s, a, y - 0.05), P(s, z, y - 0.05), P(s, z, y - 26), P(s, a, y - 26), rim, rim, pit, pit);
-      b.add.quad(P(s - off * 0.1, a, y), P(s - off * 0.1, z, y), P(s - off * 0.1, z, y + 1.5), P(s - off * 0.1, a, y + 1.5),
-        C(0x66300a), C(0x66300a), black, black);
+      if (s === g.s0) face(b, s, a, y - 0.05, s, z, y - 0.05, 1, 0); else face(b, s, z, y - 0.05, s, a, y - 0.05, -1, 0);
+      b.add.quad(P(s - off * 0.1, a, y), P(s - off * 0.1, z, y), P(s - off * 0.1, z, y + 0.9), P(s - off * 0.1, a, y + 0.9),
+        C(0x401c06), C(0x401c06), black, black);
     }
     // side walls of partial chasms
     for (const [d, ok] of [[d0, g.d0 > -30], [d1, g.d1 < 30]]) {
       if (!ok) continue;
       for (let s = g.s0; s < g.s1; s += 2) {
         const b = at(s);
-        b.lit.quad(P(s, d, baseY(s)), P(s + 2, d, baseY(s + 2)), P(s + 2, d, baseY(s + 2) - 24), P(s, d, baseY(s) - 24), rim, rim, pit, pit);
-        const inward = d === d0 ? -0.35 : 0.35;
+        if (d === d0) face(b, s + 2, d, baseY(s + 2), s, d, baseY(s), 0, 1); else face(b, s, d, baseY(s), s + 2, d, baseY(s + 2), 0, -1);
+        const inward = d === d0 ? -0.16 : 0.16;
         b.glow.quad(P(s, d + inward, baseY(s) + 0.05), P(s + 2, d + inward, baseY(s + 2) + 0.05), P(s + 2, d, baseY(s + 2) + 0.05), P(s, d, baseY(s) + 0.05), warn);
       }
     }
     for (let s = g.s0; s < g.s1; s += 4) {
       const s1 = Math.min(g.s1, s + 4);
-      at(s).glow.quad(P(s, d0, baseY(s) - 24), P(s, d1, baseY(s) - 24), P(s1, d1, baseY(s1) - 24), P(s1, d0, baseY(s1) - 24), deep);
+      at(s)[TRACK.id === 'inferno' ? 'lava' : 'glow'].quad(P(s, d0 - 3, baseY(s) - 24), P(s, d1 + 3, baseY(s) - 24), P(s1, d1 + 3, baseY(s1) - 24), P(s1, d0 - 3, baseY(s1) - 24), TRACK.id === 'inferno' ? white : deep);
     }
   }
 
   // ---- rails ----------------------------------------------------------------
-  const railHot = C(0x3df2ff).multiplyScalar(2.6), railSoft = C(0x0f5a66);
+  const railHot = C(0x3df2ff).multiplyScalar(2.4), railSoft = C(0x0a3c44), steel = C(0x9aa6b4);
   for (const r of RAILS) {
     for (let s = r.s0; s < r.s1; s += 4) {
       const e = Math.min(r.s1, s + 4);
       const a = P(s, railD(r, s), railY(r, s) - 0.04), z = P(e, railD(r, e), railY(r, e) - 0.04);
       const b = at(s);
       const o = (p, x, y) => V(p.x + x, p.y + y, p.z);
-      b.glow.quad(o(a, -0.13, 0), o(a, 0.13, 0), o(z, 0.13, 0), o(z, -0.13, 0), railHot);
-      for (const x of [-0.13, 0.13]) b.glow.quad(o(a, x, 0), o(z, x, 0), o(z, x * 0.3, -0.18), o(a, x * 0.3, -0.18), C(0x1493b8));
-      b.add.quad(o(a, -0.8, -0.05), o(a, 0.8, -0.05), o(z, 0.8, -0.05), o(z, -0.8, -0.05), railSoft);
+      // a steel box rail with a light set in each side
+      b.metal.quad(o(a, -0.12, 0), o(a, 0.12, 0), o(z, 0.12, 0), o(z, -0.12, 0), steel);
+      b.metal.quad(o(a, 0.12, 0), o(a, 0.12, -0.2), o(z, 0.12, -0.2), o(z, 0.12, 0), steel); b.metal.quad(o(a, -0.12, -0.2), o(a, -0.12, 0), o(z, -0.12, 0), o(z, -0.12, -0.2), steel);
+      for (const x of [-0.125, 0.125]) { b.glow.quad(o(a, x, -0.05), o(z, x, -0.05), o(z, x, -0.12), o(a, x, -0.12), railHot); b.glow.quad(o(a, x * 0.94, 0.012), o(z, x * 0.94, 0.012), o(z, x * 0.6, 0.012), o(a, x * 0.6, 0.012), railHot); }
+      b.add.quad(o(a, -0.6, -0.05), o(a, 0.6, -0.05), o(z, 0.6, -0.05), o(z, -0.6, -0.05), railSoft);
       const g = groundY(s, railD(r, s));
       if (g !== null) {
         const h = railY(r, s) - g;
-        if (h > 0.2) b.lit.geo(new THREE.BoxGeometry(0.14, h, 0.14), M(a.x, g + h / 2 - 0.1, a.z), C(0x3a4a78));
+        if (h > 0.2) b.metal.geo(new THREE.BoxGeometry(0.12, h, 0.12), M(a.x, g + h / 2 - 0.12, a.z), C(0x59626e));
       }
     }
-    // entry chevrons so the rail reads from far away
+    // entry hoop so the rail reads from far away
     const p = P(r.s0, r.d0, railY(r, r.s0));
-    at(r.s0).glow.geo(new THREE.TorusGeometry(1.15, 0.07, 4, 6, Math.PI), M(p.x, p.y, p.z), railHot);
+    at(r.s0).glow.geo(new THREE.TorusGeometry(1.15, 0.05, 5, 16, Math.PI), M(p.x, p.y, p.z), railHot);
   }
 
-  const kit = { root, theme, at, P, neonAt, openAt, materials: { lit, prop, glow, add } };
+  const kit = { root, theme, chunks, at, P, neonAt, openAt, roofed, materials, renderer, shadows, CH, EDGE };
   const scenery = createScenery(kit);
   const obstacles = createHazards(kit);
 
   // ---- checkpoint, start and finish gates -----------------------------------
   const gate = (s, color, big) => {
     const b = at(s), w = halfWidth(s) + 1.1, y = baseY(s), cx = centerX(s), h = big ? 7 : 4.6;
+    b.metal.spill = v => { const k = 0.25; return [color.r * k, color.g * k, color.b * k]; };
     for (const sd of [-1, 1]) {
-      b.glow.geo(new THREE.BoxGeometry(0.22, h, 0.22), M(cx + sd * w, y + h / 2, -s), color);
-      b.lit.geo(new THREE.ConeGeometry(0.8, 1.2, 5), M(cx + sd * w, y + 0.5, -s), C(theme.wallTint[1]));
+      b.metal.geo(new THREE.CylinderGeometry(0.16, 0.2, h, 10), M(cx + sd * w, y + h / 2, -s), C(0x4a525e));
+      b.glow.geo(new THREE.BoxGeometry(0.07, h - 0.4, 0.07), M(cx + sd * (w - 0.19), y + h / 2, -s + 0.12), color);
+      b.stone.geo(boulder(sd + 2), M(cx + sd * (w + 0.2), y + 0.15, -s, 0, s, 0, 0.85, 0.6, 0.85), rockTint());
     }
-    if (big) b.glow.geo(new THREE.BoxGeometry(w * 2, 0.3, 0.3), M(cx, y + h, -s), color);
-    else for (const sd of [-1, 1]) b.glow.geo(new THREE.BoxGeometry(2.4, 0.16, 0.16), M(cx + sd * (w - 1.2), y + h, -s), color);
+    if (big) {
+      for (const [yy, t] of [[h, 0.12], [h - 1.9, 0.1]]) b.metal.geo(new THREE.BoxGeometry(w * 2, t * 2, t * 2), M(cx, y + yy, -s), C(0x4a525e));
+      for (let i = -w; i < w - 0.5; i += 1.9) b.metal.geo(new THREE.BoxGeometry(0.09, 2.65, 0.09), M(cx + i + 0.95, y + h - 0.95, -s, 0, 0, Math.floor(i) % 2 ? 0.78 : -0.78), C(0x4a525e));
+      b.glow.geo(new THREE.BoxGeometry(w * 2, 0.1, 0.1), M(cx, y + h - 0.16, -s + 0.14), color);
+    } else for (const sd of [-1, 1]) { b.metal.geo(new THREE.BoxGeometry(2.4, 0.16, 0.16), M(cx + sd * (w - 1.2), y + h, -s), C(0x4a525e)); b.glow.geo(new THREE.BoxGeometry(2.4, 0.06, 0.06), M(cx + sd * (w - 1.2), y + h - 0.12, -s + 0.05), color); }
+    b.metal.spill = null;
   };
   for (let i = 1; i < CHECKPOINTS.length; i++) gate(CHECKPOINTS[i].s, C(0x3dff9a).multiplyScalar(2), false);
   gate(8, C(0x3df2ff).multiplyScalar(2), true);
   gate(LENGTH, C(0xffd23d).multiplyScalar(2.4), true);
 
   for (const ch of chunks) {
-    for (const [key, mat] of [['lit', lit], ['prop', prop], ['glow', glow], ['add', add]]) {
-      const m = ch[key].build(mat, key === 'lit' || key === 'prop');
-      if (m) { m.matrixAutoUpdate = false; m.receiveShadow = key === 'lit'; root.add(m); }
+    for (const key of KEYS) {
+      const full = !['glow', 'add', 'shade'].includes(key), m = ch[key].build(materials[key], full);
+      if (!m) continue;
+      m.matrixAutoUpdate = false; m.receiveShadow = full; m.castShadow = shadows && full && key !== 'lava'; if (key === 'shade') m.renderOrder = 1;
+      ch.group.add(m); ch[key] = null;
     }
   }
 
   // ---- signs ----------------------------------------------------------------
-  const texCache = {};
-  const signMat = k => texCache[k] ||= new THREE.MeshBasicMaterial({ map: signTexture(k), color: new THREE.Color(1.25, 1.25, 1.25) });
+  const texCache = {}, postGeo = new THREE.CylinderGeometry(0.06, 0.07, 3.6, 6), post0 = new Float32Array(postGeo.getAttribute('position').count * 3);
+  postGeo.setAttribute('color', new THREE.BufferAttribute(post0.slice().fill(0.12), 3)); postGeo.setAttribute('glow', new THREE.BufferAttribute(post0, 3));
+  const signMat = k => texCache[k] ||= new THREE.MeshBasicMaterial({ map: signTexture(k), color: new THREE.Color(1.1, 1.1, 1.1) });
   for (const sg of SIGNS) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2), signMat(sg.kind));
     m.position.copy(toWorld(sg.s, sg.side * (halfWidth(sg.s) - 0.1), baseY(sg.s) + 3.2));
     m.rotation.y = -sg.side * 0.28;
     root.add(m);
+    const post = new THREE.Mesh(postGeo, materials.metal); post.position.copy(m.position); post.position.y -= 1.9; post.position.z -= 0.08; root.add(post);
   }
   const banner = (s, text, color) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 2), new THREE.MeshBasicMaterial({
@@ -226,7 +264,7 @@ export function createWorld(scene) {
         g.font = 'bold 74px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h / 2 + 4);
       }, 512, 102),
     }));
-    m.position.copy(toWorld(s, 0, baseY(s) + 6));
+    m.position.copy(toWorld(s, 0, baseY(s) + 6.05)); m.position.z += 0.16;
     root.add(m);
   };
   banner(LENGTH, 'FINISH', '#ffd23d');
@@ -245,115 +283,26 @@ export function createWorld(scene) {
     root.add(m);
   }
 
+  // shadow the course, not just the riders, but never the far ones
+  const REACH = Math.min(620, 2.45 / theme.density);
+  let materialList = [];
+  root.traverse(o => { if (o.material) materialList.push(...[].concat(o.material)); });
   return {
-    theme,
+    theme, ready: scenery.ready, get environment() { return scenery.environment; },
     update(t) { padTex.offset.y = -t * 1.6; scenery.update(t); },
-    // moving obstacles depend on who is looking: call before drawing each view
-    animate(viewerS, t) { obstacles.animate(viewerS, t); },
+    // moving obstacles depend on who is looking: call before drawing each view.
+    // back: looking up the hill, as the mirror does
+    animate(viewerS, t, back = false) {
+      const lo = back ? viewerS - 210 : viewerS - 70, hi = back ? viewerS + 30 : viewerS + REACH;
+      for (const c of chunks) c.group.visible = c.s + CH > lo && c.s < hi;
+      scenery.look(viewerS, lo, hi, back);
+      if (!back) obstacles.animate(viewerS, t);
+    },
     follow(camera) { scenery.follow(camera); },
     dispose() {
-      scene.remove(root);
-      root.traverse(o => {
-        o.geometry?.dispose();
-        for (const m of [].concat(o.material || [])) { m.map?.dispose(); m.dispose(); }
-      });
-    },
-  };
-}
-
-// ---- avalanche --------------------------------------------------------------
-export function createAvalanche(scene) {
-  const N = 170, FLUNG = 18;
-  const rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0),
-    new THREE.MeshLambertMaterial({ color: 0xdcecff, emissive: 0x4a5d94, flatShading: true }), N + FLUNG);
-  rocks.frustumCulled = false;
-  scene.add(rocks);
-  const puffTex = (() => {
-    const c = document.createElement('canvas'); c.width = c.height = 64;
-    const g = c.getContext('2d');
-    const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    gr.addColorStop(0, 'rgba(255,255,255,.9)'); gr.addColorStop(0.5, 'rgba(210,225,255,.45)'); gr.addColorStop(1, 'rgba(200,215,255,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-    return new THREE.CanvasTexture(c);
-  })();
-  const puffs = [];
-  const puffMat = new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, opacity: 0.7, color: 0xb9ccf2 });
-  for (let i = 0; i < 34; i++) { const s = new THREE.Sprite(puffMat); puffs.push(s); scene.add(s); }
-  const dummy = new THREE.Object3D();
-  // the city's pursuer: a driverless plough as wide as the street
-  const machine = new THREE.Group();
-  const part = (w, h, d, x, y, z, color, basic) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), basic ? new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(2.2) }) : new THREE.MeshLambertMaterial({ color, emissive: 0x14142c, flatShading: true }));
-    m.position.set(x, y, z); machine.add(m); return m;
-  };
-  part(15, 2.4, 1, 0, 1.3, -1.6, 0xe0a010).rotation.x = -0.35; // blade
-  part(15.2, 0.25, 0.3, 0, 2.55, -1.9, 0xff2255, true);
-  for (let i = -6; i <= 6; i += 2) part(0.5, 2.5, 0.12, i, 1.3, -2.15, 0x201408).rotation.set(-0.35, 0, 0.5);
-  part(10, 3.4, 5, 0, 2.4, 1.8, 0x39406c);
-  part(5, 2.2, 3, 0, 5.1, 2.2, 0x555f9c);
-  part(4.2, 0.7, 0.2, 0, 5.4, 0.65, 0xff2255, true);
-  for (const x of [-4.3, 4.3]) { part(1.1, 0.7, 0.2, x, 3.4, -0.75, 0xfff0c0, true); part(1.6, 1.6, 6.4, x * 1.25, 0.8, 1.8, 0x161a30); }
-  const beaconL = part(0.7, 0.5, 0.7, -1.8, 6.5, 2.2, 0xff8a00, true), beaconR = part(0.7, 0.5, 0.7, 1.8, 6.5, 2.2, 0xff2255, true);
-  machine.visible = false;
-  scene.add(machine);
-  let look = {};
-  return {
-    setTheme(c) {
-      look = c;
-      rocks.material.color.setHex(c.rock); rocks.material.emissive.setHex(c.glow);
-      puffMat.color.setHex(c.puff);
-      machine.visible = false;
-    },
-    update(aS, t, rider) {
-      const hw = halfWidth(Math.max(0, aS)) + 2;
-      // the last mountain's slide is bigger than the rest, and grows as you near the end
-      const grow = look.giant ? 1.2 + Math.max(0, Math.min(1, (aS - 1200) / 900)) * 0.45 : 1;
-      machine.visible = !!look.machine && aS > -100;
-      if (machine.visible) {
-        const y = baseY(aS) + 0.2 + Math.sin(t * 23) * 0.06;
-        machine.position.set(centerX(aS), y, -(aS - 3.5));
-        machine.rotation.x = -Math.atan((baseY(aS - 4) - baseY(aS + 4)) / 8);
-        machine.scale.x = Math.min(1.2, (hw * 2) / 15);
-        beaconL.visible = Math.sin(t * 9) > 0; beaconR.visible = !beaconL.visible;
-      }
-      for (let i = 0; i < N; i++) {
-        const back = Math.pow(hash(i, 2), 1.3) * 22 - 1;
-        const s = aS - back;
-        const lift = Math.max(0, 1 - back / 30);
-        const roll = (t * (1.2 + hash(i, 5)) + hash(i, 6) * 6) % (Math.PI * 2);
-        const size = (0.45 + hash(i, 4) * 1.5 * (0.5 + lift * 0.5)) * grow * (look.machine && back < 8 ? 0.5 : 1);
-        const y = baseY(s) + hash(i, 3) * 6.5 * lift * grow + Math.abs(Math.sin(roll)) * 1.6;
-        dummy.position.set(centerX(s) + (hash(i, 1) * 2 - 1) * hw, y, -(s + Math.max(0, Math.cos(roll)) * 1.6));
-        dummy.rotation.set(roll, hash(i, 7) * 6, roll * 0.5);
-        dummy.scale.setScalar(size);
-        dummy.updateMatrix();
-        rocks.setMatrixAt(i, dummy.matrix);
-      }
-      // boulders flung ahead of the slide, hugging the walls so they never read as hazards
-      const gap = rider ? rider.s - aS : 1e9;
-      const near = Math.max(0, Math.min(1, (42 - gap) / 28));
-      for (let i = 0; i < FLUNG; i++) {
-        const u = (t * (0.75 + hash(i, 21) * 0.5) + hash(i, 22)) % 1;
-        const s = aS + u * (gap + 22);
-        const side = i % 2 ? 1 : -1;
-        const size = i < near * FLUNG ? 0.35 + hash(i, 23) * 0.8 : 0;
-        if (size) {
-          dummy.position.set(centerX(s) + side * (halfWidth(s) - 1.5 + hash(i, 24) * 2.5),
-            baseY(s) + size * 0.6 + Math.abs(Math.sin(u * 9 + i)) * 3.2 * (1 - u * 0.6), -s);
-          dummy.rotation.set(t * 6 + i, i, t * 4);
-        }
-        dummy.scale.setScalar(size);
-        dummy.updateMatrix();
-        rocks.setMatrixAt(N + i, dummy.matrix);
-      }
-      rocks.instanceMatrix.needsUpdate = true;
-      puffs.forEach((p, i) => {
-        const back = hash(i, 11) * 16 + 1.5;
-        const s = aS - back;
-        const wob = Math.sin(t * 2.3 + i) * 0.8;
-        p.position.set(centerX(s) + ((i % 9) / 8 * 2 - 1) * hw + wob, baseY(s) + 1.5 + hash(i, 12) * 8 + wob, -s);
-        p.scale.setScalar((6 + hash(i, 13) * 6 + wob) * grow);
-      });
+      scene.remove(root); scenery.dispose();
+      root.traverse(o => { if (!o.geometry?.shared) o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); });
+      for (const m of new Set([...materialList, ...Object.values(materials)])) if (!m.userData.keep) { m.map?.dispose(); m.dispose(); }
     },
   };
 }

@@ -18,6 +18,14 @@ const basePose = () => ({
   yaw: 0, roll: 0, pitch: 0, look: 0,
 });
 
+let disc = null;
+function softDisc() {
+  if (disc) return disc;
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, '#fff'); r.addColorStop(0.45, 'rgba(255,255,255,.72)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  return disc = new THREE.CanvasTexture(c);
+}
 export function createRiderModel(scene, castShadow) {
   const root = new THREE.Group();
   const board = new THREE.Group();
@@ -34,12 +42,12 @@ export function createRiderModel(scene, castShadow) {
   const idx = [];
   for (let i = 0; i < SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   scarfGeo.setIndex(idx);
-  const scarf = new THREE.Mesh(scarfGeo, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }));
+  const scarf = new THREE.Mesh(scarfGeo, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.95 }));
   scarf.frustumCulled = false;
   scene.add(scarf);
 
   // soft shadow to judge height over the snow
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 10), new THREE.MeshBasicMaterial({ color: 0x02030c, transparent: true, opacity: 0.4, depthWrite: false }));
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), new THREE.MeshBasicMaterial({ map: softDisc(), color: 0x02030c, transparent: true, opacity: castShadow ? 0.32 : 0.55, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2 - Math.atan(0.16);
   scene.add(shadow);
 
@@ -63,7 +71,7 @@ export function createRiderModel(scene, castShadow) {
       if (castShadow) deck.traverse(o => { o.castShadow = !!o.isMesh; });
       board.add(body.group, deck);
       scarf.material.color.setHex(who.scarf); scarf.material.emissive.setHex(who.scarf); scarf.material.emissiveIntensity = 0.3;
-      shards.tint([...who.shard, who.tag, 0xbfe9ff, 0xffffff]); trail.tint(who.tag);
+      shards.tint([...who.shard, who.tag, 0xbfe9ff, 0xffffff]);
     },
     get ready() { return body.ready; },
     get rig() { return body.rig; },
@@ -286,14 +294,12 @@ function createTrail(scene) {
   const idx = [];
   for (let i = 0; i < N - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   geo.setIndex(idx);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.MultiplyBlending, premultipliedAlpha: true, fog: false, depthWrite: false, side: THREE.DoubleSide }));
   mesh.frustumCulled = false;
   scene.add(mesh);
   const pts = [];
   let broken = true;
-  const tint = new THREE.Color();
   return {
-    tint(h) { tint.setHex(h).lerp(new THREE.Color(0xffffff), 0.6); },
     push(p, yaw, wide) {
       const last = pts[0];
       if (last && !broken && last.p.distanceToSquared(p) < 0.35) return;
@@ -310,7 +316,8 @@ function createTrail(scene) {
         if (q && i < pts.length) a = (1 - i / N) ** 2 * 0.2 * (q.start || pts[i - 1]?.start ? 0 : 1);
         const x = q ? q.p.x : 0, y = q ? q.p.y + 0.05 : -999, z = q ? q.p.z : 0, w = q ? q.w : 0;
         pos.set([x - w, y, z, x + w, y, z], i * 6);
-        col.set([tint.r * a, tint.g * a, tint.b * a, tint.r * a, tint.g * a, tint.b * a], i * 6);
+        const r = 1 - a * 1.5, g = 1 - a * 1.25, b = 1 - a; // a groove pressed into the snow
+        col.set([r, g, b, r, g, b], i * 6);
       }
       geo.attributes.position.needsUpdate = true;
       geo.attributes.color.needsUpdate = true;
