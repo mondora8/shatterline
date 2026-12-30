@@ -122,7 +122,7 @@ const colorOf = p => '#' + p.model.who.tag.toString(16).padStart(6, '0');
 
 // kind: 'solo' time trial, 'versus' split screen, 'bots' against four AI riders, 'online' against a matched player
 let kind = 'solo', ending = false, standingsAge = 0;
-let match = null, alone = false, host = false, heard = 0, sent = 0;
+let match = null, alone = false, host = false, quiet = 0, sent = 0;
 // private room (null for quick match), which race of this pairing it is, and who has asked to go
 let room = null, round = 0, meReady = false, theyReady = false;
 const send = m => match?.send({ ...m, round });
@@ -158,7 +158,7 @@ const ordinal = n => `${n}${['st', 'nd', 'rd'][n - 1] || 'th'}`;
 const standings = () => players.slice(0, racers()).sort((a, b) =>
   (a.sim.finished ? a.sim.finishTime : 1e6 - a.sim.s) - (b.sim.finished ? b.sim.finishTime : 1e6 - b.sim.s));
 
-const COUNT = 1.2, CALLS = ['', 'one', 'two', 'three']; // seconds for each number of the countdown
+const COUNT = 1, CALLS = ['', 'one', 'two', 'three']; // seconds for each number of the countdown
 let mode = 'title', versus = false, clock = 0, acc = 0, countdown = 0, endTimer = 0, winner = -1;
 let replay = null, inspect = null, frozen = false, glowOff = false, slow = 0;
 
@@ -482,7 +482,7 @@ function meetRival(v) {
 let lastBanana = 0, peelCount = 0;
 function onNet(m) {
   const p = players[1], me = players[0];
-  heard = performance.now();
+  quiet = 0;
   if ('rider' in m) meetRival(m.rider);
   if (m.t === 'ready') { theyReady = true; maybeStart(); return; }
   if (m.t === 'again') {
@@ -580,7 +580,7 @@ function openLobby(wanted) {
     room,
     onCode(code) { $('lobbyCode').textContent = code; $('lobbyMsg').textContent = 'Waiting for your friend…'; },
     onMatched(isHost) {
-      host = isHost; heard = performance.now();
+      host = isHost; quiet = 0;
       $('lobbyMsg').textContent = 'Rider found. Get ready…';
       // the link is only usable once this callback has returned
       setTimeout(readyUp, 400);
@@ -590,7 +590,7 @@ function openLobby(wanted) {
     onError(why) { match = null; if (mode === 'lobby') { $('lobbyMsg').textContent = why; $('lobbyCode').textContent = ''; $('lobbyNote').textContent = ''; $('lRetry').hidden = false; } },
   });
 }
-function beginOnline() { peelCount = 0; heard = performance.now(); meReady = theyReady = false; begin(); }
+function beginOnline() { peelCount = 0; quiet = 0; meReady = theyReady = false; begin(); }
 
 function onlineAgain() {
   if (!room) return openLobby(null);
@@ -781,7 +781,9 @@ function tick(dt) {
     sent += dt;
     if (sent >= 0.05) { sent = 0; send({ t: 'state', state: netState(players[0].sim), rider: myRider() }); }
     // a rival whose game has stopped talking is as good as gone
-    if (performance.now() - heard > 8000) rivalLeft();
+    // silence only counts while this game is running: after a freeze their messages are still waiting
+    quiet += dt;
+    if (quiet > 8) rivalLeft();
   }
   if (mode !== 'title') bananas.update(dt, clock, players.slice(0, humans()), p => !p.remote);
   powder.update(dt); sparks.update(dt);
