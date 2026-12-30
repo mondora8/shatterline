@@ -1,10 +1,17 @@
-// All sound is synthesised here: the effects, and the music from music.js.
+// All sound is synthesised here: the effects, and the music from music.js. Only the
+// countdown is a recording: a woman's voice, made by tools/voice.py.
 import { createMusic } from './music.js';
+import three from './voice/three.mp3';
+import two from './voice/two.mp3';
+import one from './voice/one.mp3';
+import go from './voice/go.mp3';
 
 export function createAudio() {
-  let ctx = null, master, music, sfx, noise, loops;
+  let ctx = null, master, music, duck, sfx, noise, loops;
   let musicVol = 0.6, sfxVol = 0.8, step = 0, nextTime = 0, intensity = 0, playing = false, timer = null;
   let tracks, track = 'amapiano', place = { wind: 1, drone: null }, drone = null;
+  const spoken = {};
+  let talking = null;
 
   function init() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
@@ -13,8 +20,10 @@ export function createAudio() {
     ctx = new AC();
     master = ctx.createDynamicsCompressor();
     master.connect(ctx.destination);
-    music = ctx.createGain(); sfx = ctx.createGain();
-    music.connect(master); sfx.connect(master);
+    music = ctx.createGain(); sfx = ctx.createGain(); duck = ctx.createGain();
+    music.connect(duck); duck.connect(master);
+    for (const [word, file] of Object.entries({ three, two, one, go })) ctx.decodeAudioData(file.slice().buffer, b => { spoken[word] = b; }, () => {});
+    sfx.connect(master);
     music.gain.value = musicVol * 0.5; sfx.gain.value = sfxVol;
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noise.getChannelData(0);
@@ -72,6 +81,14 @@ export function createAudio() {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(f); f.connect(g); g.connect(dest || sfx);
     s.start(t, Math.random() * 1.2); s.stop(t + dur + 0.05);
+  }
+
+  // the starter calls the count, and the music makes room for each word
+  function say(word, t) {
+    const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = spoken[word]; g.gain.value = 1.5;
+    talking?.stop(); talking = s; // a restart cuts off the last word
+    s.connect(g); g.connect(sfx); s.start(t);
+    duck.gain.cancelScheduledValues(t); duck.gain.setTargetAtTime(0.35, t, 0.03); duck.gain.setTargetAtTime(1, t + s.buffer.duration, 0.12);
   }
 
   function schedule() {
@@ -134,8 +151,8 @@ export function createAudio() {
         case 'thud': voice(t, 'sine', 70, 0.4, 0.55 * (a || 1), sfx, 28); burst(t, 'lowpass', 600, 0.35, 0.35 * (a || 1)); break;
         case 'blast': burst(t, 'lowpass', 2600, 0.5, 0.4, sfx, 200); voice(t, 'sine', 90, 0.35, 0.4, sfx, 40); break;
         case 'zap': voice(t, 'sawtooth', 1400, 0.22, 0.09, sfx, 240, 5000); break;
-        case 'count': voice(t, 'square', 440, 0.18, 0.13, sfx, 0, 2000); break;
-        case 'go': voice(t, 'square', 880, 0.45, 0.16, sfx, 0, 3000); break;
+        case 'count': if (spoken[a]) say(a, t); else voice(t, 'square', 440, 0.18, 0.13, sfx, 0, 2000); break;
+        case 'go': if (spoken.go) say('go', t); else voice(t, 'square', 880, 0.45, 0.16, sfx, 0, 3000); break;
         case 'ui': voice(t, 'triangle', 660, 0.07, 0.16); break;
         case 'ok': voice(t, 'triangle', 520, 0.09, 0.2); voice(t + 0.06, 'triangle', 1040, 0.12, 0.18); break;
         case 'beat': voice(t, 'sine', 70, 0.16, 0.7, sfx, 40); voice(t + 0.17, 'sine', 62, 0.14, 0.5, sfx, 38); break;

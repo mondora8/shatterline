@@ -158,6 +158,7 @@ const ordinal = n => `${n}${['st', 'nd', 'rd'][n - 1] || 'th'}`;
 const standings = () => players.slice(0, racers()).sort((a, b) =>
   (a.sim.finished ? a.sim.finishTime : 1e6 - a.sim.s) - (b.sim.finished ? b.sim.finishTime : 1e6 - b.sim.s));
 
+const COUNT = 1.2, CALLS = ['', 'one', 'two', 'three']; // seconds for each number of the countdown
 let mode = 'title', versus = false, clock = 0, acc = 0, countdown = 0, endTimer = 0, winner = -1;
 let replay = null, inspect = null, frozen = false, glowOff = false, slow = 0;
 
@@ -716,13 +717,13 @@ function tick(dt) {
   clock += dt;
   const n = racers();
   if (mode === 'count' || (live && back === 'count')) {
-    const before = Math.ceil(countdown / 0.6);
+    const before = Math.ceil(countdown / COUNT);
     countdown -= dt;
-    const after = Math.ceil(countdown / 0.6);
+    const after = Math.ceil(countdown / COUNT);
     if (after !== before) {
       const big = $('count');
-      if (countdown > 0) { audio.play('count'); big.textContent = after; }
-      else { audio.play('go'); big.textContent = 'GO'; if (live) back = 'race'; else mode = 'race'; acc = 0; setTimeout(() => { big.textContent = ''; }, 600); }
+      if (countdown > 0) { audio.play('count', CALLS[after]); big.textContent = after; }
+      else { audio.play('go'); big.textContent = 'GO'; if (live) back = 'race'; else mode = 'race'; acc = 0; setTimeout(() => { big.textContent = ''; }, 800); }
       big.animate([{ transform: 'scale(1.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 180 });
     }
   }
@@ -940,8 +941,8 @@ function start(k, skipHowto) {
 function begin() {
   resetRace();
   keepOnly(riders().map(p => p.model.who.id));
-  mode = 'count'; countdown = 1.8;
-  $('count').textContent = '3'; audio.play('count'); playTrack(); mixTurn++; audio.setPlaying(true);
+  mode = 'count'; countdown = COUNT * 3;
+  $('count').textContent = '3'; audio.play('count', 'three'); playTrack(); mixTurn++; audio.setPlaying(true);
   buildHud();
   $('touch').className = `${versus ? 'versus' : duel() ? 'duel' : ''} ${kind === 'solo' || kind === 'practice' ? 'nobanana' : ''}`;
   $('pRestart').hidden = kind === 'online';

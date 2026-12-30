@@ -18,6 +18,7 @@ A one-hit 3D snowboard racer: five mountains, each with something behind you.
 - `src/rider.js` riding poses, scarf, shards, carve trail
 - `src/world.js` course mesh
 - `src/bot.js` the four AI riders (`node tools/bots.mjs 10` races them headless)
+- `src/voice/` the starter's voice, "three, two, one, go", made by `tools/voice.py` with the Kokoro speech model (Apache 2.0)
 - `src/music.js` the amapiano, afrobeats and synthwave instrumentals (`node tools/music.mjs out` renders them to WAV)
 - `src/net.js` online versus: matchmaking and the browser-to-browser link (PeerJS); the race is shown split, you and your rival
 - `src/banana.js` banana pickups, throws and peels
