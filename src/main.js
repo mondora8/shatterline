@@ -158,7 +158,7 @@ const ordinal = n => `${n}${['st', 'nd', 'rd'][n - 1] || 'th'}`;
 const standings = () => players.slice(0, racers()).sort((a, b) =>
   (a.sim.finished ? a.sim.finishTime : 1e6 - a.sim.s) - (b.sim.finished ? b.sim.finishTime : 1e6 - b.sim.s));
 
-const COUNT = 1, CALLS = ['', 'one', 'two', 'three']; // seconds for each number of the countdown
+const COUNT = 1.2, CALLS = ['', 'one', 'two', 'three']; // seconds for each number of the countdown
 let mode = 'title', versus = false, clock = 0, acc = 0, countdown = 0, endTimer = 0, winner = -1;
 let replay = null, inspect = null, frozen = false, glowOff = false, slow = 0;
 

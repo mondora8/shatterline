@@ -46,7 +46,7 @@ await p.locator('#tBack').click(); await p.locator('#rBack').click();
 await p.locator('#bPractice').click(); await p.locator('#rGo').click();
 for (let i = 0; i < 5; i++) {
   await p.locator('#trackList button').nth(i).click(); await p.locator('#tGo').click();
-  const r = await p.evaluate(`(()=>{const g=${G};g.freeze();g.advance(2);const a=g.players[0].sim;a.aS=a.s-3;g.advance(0.5);return [g.mode, a.noChase, a.aS, a.cause]})()`);
+  const r = await p.evaluate(`(()=>{const g=${G};g.freeze();g.advance(4);const a=g.players[0].sim;a.aS=a.s-3;g.advance(0.5);return [g.mode, a.noChase, a.aS, a.cause]})()`);
   await p.waitForTimeout(250);
   console.log('practice', ids[i].padEnd(11), JSON.stringify(r), '|', await txt(p, '.gap'));
   if (i === 2) await shoot(p, { path: `${out}/3-practice.png` });
@@ -58,7 +58,7 @@ await p.locator('#tBack').click(); await p.locator('#rBack').click();
 await p.close();
 const q = await open({ viewport: { width: 1280, height: 720 } }, { seen: true, course: 4, unlockAll: true });
 for (const id of ids) {
-  const r = await q.evaluate(`(()=>{const g=${G};g.start('versus',null,'${id}');g.freeze();g.advance(3.4);
+  const r = await q.evaluate(`(()=>{const g=${G};g.start('versus',null,'${id}');g.freeze();g.advance(4);
     const [a,c]=g.players;const cps=a.sim;
     // player one rides on to the second gate, player two stays behind
     a.sim.cp=2;a.sim.dead=true;a.sim.deadT=1;g.advance(0.9);
