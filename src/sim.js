@@ -10,6 +10,7 @@ const GRAVITY = 28;
 const CRUISE = 36;
 const JUMP_V = 9.6;
 const HOLD_TIME = 0.32;
+const NITRO = 12; // less than a perfect run of pads and slams can reach
 
 export function createRider(cpIndex = 0) {
   const r = { time: 0, deaths: 0, finished: false, finishTime: 0, cp: cpIndex, slams: 0, grinds: 0, topSpeed: 0 };
@@ -26,12 +27,24 @@ function spawn(r) {
     slamming: false, takeoff: c.s, peakY: -1e9, dead: false, deadT: 0, braking: false,
     aS: c.s - 40, aHold: 1.0, prevJump: true, prevSlam: true, padCool: -1, railCool: 0,
     cause: '', slip: 0,
+    // boosters: seconds of nitro and of a frozen slide, an ice shield, and a moment untouchable as it breaks
+    nitro: 0, freeze: 0, shield: false, guard: 0, loose: false,
   });
 }
 
 function kill(r, cause, ev) {
   r.dead = true; r.deadT = 0; r.deaths++; r.cause = cause;
   ev && ev.push({ type: 'shatter', cause });
+}
+
+// Hitting something. An ice shield takes one knock for you, but it cannot carry you over a
+// chasm or dig you out of the avalanche. Says whether the rider is gone.
+function crash(r, cause, ev) {
+  if (r.guard > 0) return false;
+  if (!r.shield) { kill(r, cause, ev); return true; }
+  r.shield = false; r.guard = 1.1; r.nitro = 0; r.boost = 0; r.vs = Math.min(r.vs, 26);
+  ev && ev.push({ type: 'shield', cause });
+  return false;
 }
 
 // what chases you differs from track to track
@@ -61,6 +74,8 @@ export function stepRider(r, input, ev, dt = STEP) {
 
   // slipping on a banana: no jumping or braking, loose steering, speed bleeds off
   if (r.slip > 0) r.slip -= dt;
+  if (r.nitro > 0) r.nitro -= dt;
+  if (r.guard > 0) r.guard -= dt;
   const slipping = r.slip > 0;
   const jumpHit = input.jump && !r.prevJump && !slipping;
   const slamHit = input.slam && !r.prevSlam;
@@ -70,13 +85,13 @@ export function stepRider(r, input, ev, dt = STEP) {
   r.braking = input.brake && r.grounded && !onRail && !slipping;
 
   // ---- forward speed
-  let target = CRUISE + r.boost;
+  let target = CRUISE + (r.nitro > 0 ? Math.max(r.boost, NITRO) : r.boost);
   if (r.braking) target = 17;
   if (onRail) target += 8;
   if (slipping) target = 23;
   const ice = r.grounded && !onRail && onIce(r.s);
   if (ice && !r.braking && !slipping) target += 3;
-  const up = onRail ? 22 : r.grounded ? 13 : 3;
+  const up = onRail ? 22 : r.grounded ? (r.nitro > 0 ? 26 : 13) : 3;
   const down = r.braking || slipping ? 27 : r.grounded ? 7 : 2;
   if (r.vs < target) r.vs = Math.min(target, r.vs + up * dt);
   else r.vs = Math.max(target, r.vs - down * dt);
@@ -135,7 +150,8 @@ export function stepRider(r, input, ev, dt = STEP) {
         r.grounded = false; r.air = 0; r.coyote = 0.09; r.takeoff = r.s; r.peakY = r.y; r.holdT = 9;
         r.y = r.y + r.vy * dt;
       } else if (g - r.y > 0.7) {
-        return kill(r, 'wall', ev);
+        if (crash(r, 'wall', ev)) return;
+        r.vy = 0; r.y = g;
       } else {
         r.vy = (g - r.y) / dt; r.y = g;
       }
@@ -191,11 +207,17 @@ export function stepRider(r, input, ev, dt = STEP) {
 
   // ---- canyon walls
   const hw = halfWidth(r.s);
-  if (Math.abs(r.d) > hw + 0.5) return kill(r, 'wall', ev);
+  if (Math.abs(r.d) > hw + 0.5) {
+    if (crash(r, 'wall', ev)) return;
+    r.d = Math.sign(r.d) * (hw - 0.6); r.vd = 0;
+  }
   if (Math.abs(r.d) > hw - 0.2) r.vs = Math.max(20, r.vs - 14 * dt);
 
   // ---- shortcut walls
-  for (const w of WALLS) if (r.s >= w.s0 && r.s < w.s1 && Math.abs(r.d - w.d) < 0.55 && r.y < baseY(r.s) + 2.2) return kill(r, 'divider', ev);
+  for (const w of WALLS) if (r.s >= w.s0 && r.s < w.s1 && Math.abs(r.d - w.d) < 0.55 && r.y < baseY(r.s) + 2.2) {
+    if (crash(r, 'divider', ev)) return;
+    r.d = w.d + (Math.sign(r.d - w.d) || 1) * 0.9; r.vd = 0;
+  }
 
   // ---- hazards
   for (let i = HAZARD_FIRST[Math.max(0, Math.floor(r.s / 10))] || 0; i < HAZARDS.length; i++) {
@@ -207,7 +229,7 @@ export function stepRider(r, input, ev, dt = STEP) {
     if (!isLive(h, r.time) || Math.abs(r.d - moveD(h, r.time)) > h.r * 0.85 + 0.25) continue;
     const gy = baseY(h.s);
     const head = r.y + 1.45;
-    if (head > gy + h.y0 && r.y < gy + h.y1) return kill(r, h.type, ev);
+    if (head > gy + h.y0 && r.y < gy + h.y1 && crash(r, h.type, ev)) return;
   }
 
   // ---- steam vents
@@ -242,6 +264,11 @@ export function stepRider(r, input, ev, dt = STEP) {
   // ---- avalanche (practice runs have none)
   if (r.noChase) r.aS = -400;
   else if (r.aHold > 0) r.aHold -= dt;
-  else r.aS = Math.max(r.aS + avalancheSpeed(r) * dt, r.s - 46); // never far behind
+  else if (r.freeze > 0) { r.freeze -= dt; r.loose = true; }
+  else {
+    r.aS += avalancheSpeed(r) * dt;
+    if (r.s - r.aS < 46) r.loose = false;
+    else if (!r.loose) r.aS = r.s - 46; // never far behind, but after a freeze it has to run to catch up
+  }
   if (r.aS >= r.s - 1.5) kill(r, 'avalanche', ev);
 }

@@ -26,6 +26,13 @@ function softDisc() {
   r.addColorStop(0, '#fff'); r.addColorStop(0.45, 'rgba(255,255,255,.72)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64);
   return disc = new THREE.CanvasTexture(c);
 }
+const BUBBLE = new THREE.SphereGeometry(1.18, 28, 18);
+const ICE = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: 'varying vec3 n, v; void main(){ vec4 p = modelViewMatrix * vec4(position, 1.); n = normalize(normalMatrix * normal); v = normalize(-p.xyz); gl_Position = projectionMatrix * p; }',
+  fragmentShader: 'varying vec3 n, v; void main(){ float rim = pow(1. - abs(dot(normalize(n), normalize(v))), 2.4); gl_FragColor = vec4(vec3(.16, .62, 1.) * (rim * .8 + .02), 1.); }',
+});
+
 export function createRiderModel(scene, castShadow) {
   const root = new THREE.Group();
   const board = new THREE.Group();
@@ -58,6 +65,9 @@ export function createRiderModel(scene, castShadow) {
   let landSpring = 0, landVel = 0, scarfVd = 0, scarfVy = 0, popT = 9, phase = 0, wasDead = false;
 
   const neck = V(), tmp = V();
+  // an ice shield, clear in the middle and bright at the rim
+  const bubble = new THREE.Mesh(BUBBLE, ICE); bubble.position.y = 0.95; bubble.visible = false; bubble.renderOrder = 3;
+  root.add(bubble);
 
   return {
     root, neck,
@@ -79,7 +89,7 @@ export function createRiderModel(scene, castShadow) {
 
     // on show in the rider select: off the board, standing it up beside them
     stand(at, turn, time) {
-      root.visible = shadow.visible = true; scarf.visible = false;
+      root.visible = shadow.visible = true; scarf.visible = bubble.visible = false;
       root.position.copy(at); root.rotation.set(0, turn, 0); board.rotation.set(0, 0, 0);
       deck.position.set(0.1, 0.78, -0.56); deck.quaternion.setFromRotationMatrix(LEANT);
       const breath = Math.sin(time * 1.5), sway = Math.sin(time * 0.55);
@@ -101,7 +111,7 @@ export function createRiderModel(scene, castShadow) {
       if (e.type === 'land') { landVel -= clamp(e.impact * 0.16, 0.5, 3.2); popT = 9; }
       if (e.type === 'jump') popT = 0;
       if (e.type === 'railOn') landVel -= 1.4;
-      if (e.type === 'shatter') {
+      if (e.type === 'shatter' || e.type === 'shield') {
         toPos(r, tmp);
         shards.burst(tmp.add(V(0, 0.8, 0)), r.vs, r.vd, e.cause);
       }
@@ -119,6 +129,7 @@ export function createRiderModel(scene, castShadow) {
       if (r.dead) { wasDead = true; trail.update(); return; }
       if (wasDead) { wasDead = false; }
       popT += dt;
+      bubble.visible = !!r.shield; bubble.rotation.y = time * 0.7;
 
       const t = basePose();
       const slope = centerSlope(v.s);

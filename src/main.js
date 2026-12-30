@@ -15,6 +15,7 @@ import { TRACKS } from './music.js';
 import { createInput } from './input.js';
 import { createBot, LEVELS } from './bot.js';
 import { createBananas } from './banana.js';
+import { createBoosters, BOOSTERS } from './booster.js';
 import { createMatch, cleanCode, CODE_LENGTH } from './net.js';
 
 const $ = id => document.getElementById(id);
@@ -94,7 +95,7 @@ function loadTrack(id) {
   world.dispose();
   setTrack(id);
   world = createWorld(scene, renderer, shadows);
-  bananas.rebuild();
+  bananas.rebuild(); boosters.rebuild();
   powder.clear(); sparks.clear();
   dress();
 }
@@ -186,11 +187,12 @@ function resetRace() {
     if (p.bot) p.bot.name = p.model.who.name;
     p.model.setVisible(p.i < racers()); p.model.setFar(false);
     snapshot(p); lerped(p, 1); p.look = null; p.model.reset();
-    p.camD = p.sim.d; p.camY = 2.7; p.fov = 66; p.shake = 0; p.kick = 0; p.toast = 0; p.lastSection = -1;
+    p.camD = p.sim.d; p.camY = 2.7; p.fov = 66; p.shake = 0; p.kick = 0; p.toast = 0; p.still = 0; p.lastSection = -1;
   });
   powder.clear(); sparks.clear();
   acc = 0; winner = -1; endTimer = 0; ending = false;
-  bananas.reset(players, kind !== 'solo' && kind !== 'practice');
+  const extras = kind !== 'solo' && kind !== 'practice'; // best times are earned without help
+  bananas.reset(players, extras); boosters.reset(players, extras);
 }
 
 // ---------------------------------------------------------------- HUD
@@ -205,12 +207,12 @@ function buildHud() {
     const el = document.createElement('div');
     el.className = `pane p${p.i + 1}`;
     el.innerHTML = `<div class="danger"></div><div class="flash"></div>
-      <div class="top"><div class="left"><b class="who">${versus ? `P${p.i + 1} · ${p.model.who.name}` : kind === 'bots' ? 'VS 4 BOTS · ' + LEVELS[save.level].label : kind === 'online' ? nameOf(p) : kind === 'practice' ? 'PRACTICE' : 'TIME TRIAL'}</b><span class="sec"></span><div class="time"></div><div class="place"></div></div><div class="right"><span class="spd"></span><span class="deaths"></span><span class="ban"></span></div></div>
+      <div class="top"><div class="left"><b class="who">${versus ? `P${p.i + 1} · ${p.model.who.name}` : kind === 'bots' ? 'VS 4 BOTS · ' + LEVELS[save.level].label : kind === 'online' ? nameOf(p) : kind === 'practice' ? 'PRACTICE' : 'TIME TRIAL'}</b><span class="sec"></span><div class="time"></div><div class="place"></div></div><div class="right"><span class="spd"></span><span class="deaths"></span><span class="ban"></span><span class="pack"></span></div></div>
       <div class="mirror"><span></span></div>
       <div class="msg"></div><div class="hint"></div>
       <div class="bottom"><span class="gap"></span><div class="bar"><i class="ava"></i>${others.map(q => `<i class="rival" style="background:${colorOf(q)}"></i>`).join('')}<i class="dot"></i></div><span class="togo"></span></div>`;
     hud.appendChild(el);
-    p.hud = Object.fromEntries(['danger', 'flash', 'sec', 'time', 'spd', 'deaths', 'msg', 'hint', 'gap', 'ava', 'dot', 'togo', 'ban', 'mirror'].map(k => [k, el.querySelector('.' + k)]));
+    p.hud = Object.fromEntries(['danger', 'flash', 'sec', 'time', 'spd', 'deaths', 'msg', 'hint', 'gap', 'ava', 'dot', 'togo', 'ban', 'pack', 'mirror'].map(k => [k, el.querySelector('.' + k)]));
     p.hud.el = el;
     p.hud.place = el.querySelector('.place');
     p.hud.rivals = [...el.querySelectorAll('.rival')].map((dot, i) => ({ dot, who: others[i] }));
@@ -261,7 +263,8 @@ function updateHud(p, dt) {
   h.sec.textContent = SECTIONS[sec][1];
   const gap = Math.max(0, r.s - r.aS);
   h.gap.textContent = r.aS < -300 && chasing() ? '' : chasing() ? `${TRACK.chase.label} ${Math.round(gap)} m` : 'NO CHASE';
-  h.gap.classList.toggle('hot', chasing() && gap < 22);
+  if (r.freeze > 0) h.gap.textContent = `FROZEN ${Math.ceil(r.freeze)}`;
+  h.gap.classList.toggle('hot', chasing() && gap < 22); h.mirror.classList.toggle('iced', r.freeze > 0);
   h.mirror.hidden = !chasing();
   h.mirror.firstChild.textContent = h.gap.textContent; h.mirror.classList.toggle('hot', chasing() && gap < 22);
   h.dot.style.left = `${clamp(r.s / LENGTH, 0, 1) * 100}%`;
@@ -271,6 +274,7 @@ function updateHud(p, dt) {
   p.danger = danger;
   h.danger.style.opacity = Math.min(1, danger * 1.25) * (0.8 + Math.sin(clock * 9) * 0.2);
   h.ban.textContent = kind === 'solo' || kind === 'practice' || p.remote ? '' : `🍌 ${bananas.ammo(p)}`;
+  updatePack(p, h);
   if (kind === 'bots' || kind === 'online') {
     const place = standings().indexOf(p) + 1;
     h.place.textContent = `${ordinal(place)} / ${racers()}`;
@@ -286,9 +290,22 @@ function updateHud(p, dt) {
   }
 }
 
+// what is carried or worn, and how long is left of what is running
+function updatePack(p, h) {
+  const r = p.sim, item = boosters.on && !p.remote ? boosters.item(p) : null, say = [];
+  if (r.shield) say.push(BOOSTERS.shield.icon);
+  if (r.nitro > 0) say.push(`NITRO ${Math.ceil(r.nitro)}`);
+  if (item) say.push(`${BOOSTERS[item].icon} ${BOOSTERS[item].name}`);
+  const text = say.join(' · ');
+  if (h.pack.textContent !== text) h.pack.textContent = text;
+  if (p.remote) return;
+  const b = $('touch').querySelector(`[data-t="${p.i}:use"]`), want = item || '';
+  if (b.dataset.item !== want) { b.dataset.item = want; b.innerHTML = item ? `<span><i>${BOOSTERS[item].icon}</i>${BOOSTERS[item].name}</span>` : 'BOOST'; }
+}
+
 // ---------------------------------------------------------------- events
 const col = h => new THREE.Color(h);
-const SNOW = col(0xdcebff), CYAN = col(0x7ff4ff), LIME = col(0xc8ff55), GOLD = col(0xffc45a);
+const SNOW = col(0xdcebff), CYAN = col(0x7ff4ff), LIME = col(0xc8ff55), GOLD = col(0xffc45a), FLAME = col(0xff6a1e);
 
 function spray(p, x, y, z, n, spread, up, size = 0.22, color = SNOW, sys = powder) {
   for (let i = 0; i < n; i++) {
@@ -317,6 +334,7 @@ const SHOWN = ['vent', 'jump', 'land', 'shatter', 'respawn', 'slamStart', 'railO
 const netState = r => ({
   s: r.s, d: r.d, y: r.y, aS: r.aS, vs: r.vs, vd: r.vd, vy: r.vy, time: r.time, deaths: r.deaths, slip: r.slip, rail: r.rail,
   grounded: r.grounded, slamming: r.slamming, braking: r.braking, dead: r.dead, finished: r.finished, finishTime: r.finishTime,
+  nitro: r.nitro, freeze: r.freeze, shield: r.shield,
 });
 
 function handle(p, e) {
@@ -342,6 +360,7 @@ function handle(p, e) {
     case 'railOn': audio.play('railOn'); p.shake = 0.15; toast(p, 'GRIND', 0.8, 'cy'); break;
     case 'vent': audio.play('vent'); p.shake = 0.3; toast(p, 'LAUNCH', 0.8, 'cy'); spray(p, x, r.y, z, 30, 8, 12, 0.35); break;
     case 'boost': audio.play('boost'); p.kick = 1; toast(p, 'BOOST', 0.7, 'lime'); break;
+    case 'shield': audio.play('shieldOff'); p.shake = 0.5; toast(p, 'SHIELD BROKEN<small>that was your one</small>', 1.2, 'cy'); break;
     case 'checkpoint': audio.play('checkpoint'); toast(p, 'CHECKPOINT', 1.1, 'green'); break;
     case 'shatter':
       audio.play('shatter'); p.shake = 0.8;
@@ -390,6 +409,7 @@ function emitContinuous(p, dt) {
     if (r.rail >= 0) for (let i = 0; i < 4; i++) {
       sparks.emit(x, r.y, z, (Math.random() - 0.5) * 8, Math.random() * 4, -r.vs * (0.5 + Math.random() * 0.4), 0.11, 0.3, Math.random() < 0.5 ? CYAN : GOLD, 1, 16);
     }
+    if (r.nitro > 0) for (let i = 0; i < 4; i++) sparks.emit(x + (Math.random() - 0.5) * 0.5, r.y + 0.12 + Math.random() * 0.25, z + 0.8, (Math.random() - 0.5) * 2, Math.random() * 1.6, -r.vs * 0.45, 0.14 + Math.random() * 0.12, 0.35, Math.random() < 0.6 ? FLAME : GOLD, 0.95, 0);
     if (r.boost > 6) sparks.emit(x + (Math.random() - 0.5), r.y + 0.3 + Math.random(), z + 0.6, 0, 0, -r.vs * 0.55, 0.14, 0.3, LIME, 0.8, 0);
   }
 }
@@ -430,18 +450,35 @@ const bananas = createBananas(scene, {
   },
 });
 
+// ---------------------------------------------------------------- boosters
+const useKey = p => (versus ? (p.i ? ',' : 'Q') : input.device === 'touch' ? 'BOOST' : input.device === 'pad' ? 'D-PAD UP' : 'Q');
+const boosters = createBoosters(scene, {
+  onEvent(type, p, item) {
+    if (type === 'pickup') {
+      if (p.bot) return;
+      audio.play(item === 'shield' ? 'shieldOn' : 'pickup');
+      toast(p, item === 'shield' ? 'ICE SHIELD<small>survives one crash</small>' : `${BOOSTERS[item].name}<small>press ${useKey(p)} to use</small>`, 1.2, item === 'nitro' ? 'gold' : 'cy');
+    } else if (!p.bot) {
+      audio.play(item);
+      if (item === 'nitro') p.kick = 1;
+      toast(p, item === 'nitro' ? 'NITRO' : `${TRACK.chase.label} FROZEN`, 1, item === 'nitro' ? 'gold' : 'cy');
+    }
+  },
+});
+
 // ---------------------------------------------------------------- online rival
 // The other player's machine decides what happens to their rider; here it is only drawn.
 // Everything received comes from a stranger, so only expected numbers and flags are copied.
 function applyState(p, n) {
   if (!n) return;
   const to = {};
-  for (const k of ['s', 'd', 'y', 'aS', 'vs', 'vd', 'vy', 'time', 'deaths', 'slip', 'rail', 'finishTime']) if (Number.isFinite(n[k])) to[k] = n[k];
-  for (const k of ['grounded', 'slamming', 'braking', 'dead', 'finished']) to[k] = n[k] === true;
+  for (const k of ['s', 'd', 'y', 'aS', 'vs', 'vd', 'vy', 'time', 'deaths', 'slip', 'rail', 'finishTime', 'nitro', 'freeze']) if (Number.isFinite(n[k])) to[k] = n[k];
+  for (const k of ['grounded', 'slamming', 'braking', 'dead', 'finished', 'shield']) to[k] = n[k] === true;
   to.rail = Number.isInteger(to.rail) && to.rail >= 0 && to.rail < RAILS.length ? to.rail : -1;
   const r = p.sim, was = r.slip, done = r.finished;
+  if (r.shield && !to.shield && !to.dead) { p.model.event({ type: 'shield' }, r); if (nearPlayer(p)) toast(players[0], 'RIVAL LOST THEIR SHIELD', 0.9, 'lime'); }
   p.net = { ...p.net, ...to }; p.netAge = 0;
-  for (const k of ['vs', 'vd', 'vy', 'time', 'deaths', 'slip', 'rail', 'grounded', 'slamming', 'braking', 'dead', 'finished', 'finishTime']) if (k in p.net) r[k] = p.net[k];
+  for (const k of ['vs', 'vd', 'vy', 'time', 'deaths', 'slip', 'rail', 'grounded', 'slamming', 'braking', 'dead', 'finished', 'finishTime', 'nitro', 'freeze', 'shield']) if (k in p.net) r[k] = p.net[k];
   if (r.slip > 0 && !(was > 0) && nearPlayer(p)) toast(players[0], 'RIVAL SLIPPED', 0.9, 'lime');
   if (r.finished && !done) toast(p, 'FINISH', 3, 'gold');
   if (r.finished && !done && !players[0].sim.finished) { audio.play('checkpoint'); toast(players[0], 'RIVAL FINISHED<small>ride it home</small>', 2.4, 'gold'); }
@@ -458,7 +495,7 @@ function remoteStep(p) {
   // their avalanche; a rival on an older version of the game does not report one
   if (n.aS === undefined) r.aS = -400;
   else {
-    const aS = n.aS + (moving ? TRACK.chase.base * age : 0);
+    const aS = n.aS + (moving && !(n.freeze > 0) ? TRACK.chase.base * age : 0);
     r.aS = Math.abs(aS - r.aS) > 8 ? aS : r.aS + (aS - r.aS) * 0.07;
   }
   if (moving) { r.time += STEP; r.slip -= STEP; r.s += r.vs * STEP; }
@@ -739,10 +776,11 @@ function tick(dt) {
         if (p.remote) { remoteStep(p); continue; }
         snapshot(p);
         if (replay && i === 0) p.input = replay();
-        if (p.bot) p.input = p.bot.drive(p.sim);
+        if (p.bot) p.input = p.bot.drive(p.sim, boosters.goal(p));
         stepRider(p.sim, p.input, ev);
         for (const e of ev) handle(p, e);
         bananas.step(p, riders(), STEP);
+        boosters.step(p, STEP);
         if (!p.bot) hazardSounds(p);
       }
     }
@@ -768,9 +806,9 @@ function tick(dt) {
         acc -= STEP;
         for (const p of players) if (p.bot && !p.sim.finished) {
           const ev = [];
-          snapshot(p); stepRider(p.sim, p.bot.drive(p.sim), ev);
+          snapshot(p); stepRider(p.sim, p.bot.drive(p.sim, boosters.goal(p)), ev);
           for (const e of ev) handle(p, e);
-          bananas.step(p, riders(), STEP);
+          bananas.step(p, riders(), STEP); boosters.step(p, STEP);
         }
       }
       standingsAge += dt;
@@ -786,6 +824,8 @@ function tick(dt) {
     if (quiet > 8) rivalLeft();
   }
   if (mode !== 'title') bananas.update(dt, clock, players.slice(0, humans()), p => !p.remote);
+  if (mode !== 'title') boosters.update(clock, players.slice(0, humans()));
+  for (const p of players) if (p.sim.freeze > 0) p.still += dt; // a frozen slide holds its pose
   powder.update(dt); sparks.update(dt);
   world.update(clock);
 
@@ -843,7 +883,7 @@ function render(dt) {
     cam.aspect = aspect; cam.fov = fov; cam.updateProjectionMatrix();
     const live = mode === 'race' && !p.sim.dead;
     const menuShot = menuModes.includes(mode);
-    avalanche.update(mode === 'tracks' || !chasing() ? -400 : menuShot ? -54 : p.view.aS, clock, menuShot || p.sim.finished || !chasing() ? null : p.view);
+    avalanche.update(mode === 'tracks' || !chasing() ? -400 : menuShot ? -54 : p.view.aS, menuShot ? clock : clock - p.still, menuShot || p.sim.finished || !chasing() ? null : p.view, !menuShot && p.sim.freeze > 0 ? 1 : 0);
     world.animate(mode === 'tracks' ? p.view.s : menuShot ? -60 : p.view.s, mode === 'tracks' || menuShot ? clock : p.sim.time);
     setFog(scene.fog, world.theme, p.view.s);
     if (mode === 'tracks') scene.fog.density *= 0.7;
@@ -1333,7 +1373,7 @@ window.__shatterline = {
   loadTrack, openTracks, showTrack, openRiders, cast: CAST,
   ride(id, id2) { save.rider = id; if (id2) save.rider2 = id2; drawField(); resetRace(); },
   start: (k, level, track) => { save.seen = true; if (level) save.level = level; if (track) save.map = track; start(k === true ? 'versus' : k || 'solo', true); },
-  bananas,
+  bananas, boosters, groundAt: groundY,
   setReplay(run) {
     if (!run) { replay = null; return; }
     let i = 0;

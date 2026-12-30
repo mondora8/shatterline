@@ -26,19 +26,20 @@ const SEG = 12; // steps each tried input is held (0.2 s, at half rate to save t
 const DEPTH = 7; // look-ahead of 1.4 s
 const WIDTH = 6;
 
-function score(r, lane) {
+function score(r, lane, goal) {
   const hw = halfWidth(r.s);
   // speed now is distance later: chase boost pads, rails and cliff slams
-  let v = r.s + r.vs * 0.25 + r.boost * 0.45 - Math.max(0, Math.abs(r.d) - (hw - 2)) * 1.6 - Math.abs(r.d - lane) * 0.08;
+  let v = r.s + r.vs * 0.25 + r.boost * 0.45 - Math.max(0, Math.abs(r.d) - (hw - 2)) * 1.6 - (goal === null ? Math.abs(r.d - lane) * 0.08 : Math.abs(r.d - goal) * 0.4);
   if (r.rail >= 0) v += 4;
   else if (!r.grounded && groundY(r.s, r.d, r.time) === null) v -= 5; // still over a chasm
   return v;
 }
 
 // `careful` predicts at the full physics rate: twice the cost, used after repeat crashes
-export function plan(rider, lane, careful = false) {
+// `goal` is where across the track a booster lies just ahead, if there is one worth having
+export function plan(rider, lane, careful = false, goal = null) {
   const dt = careful ? STEP : STEP * 2, steps = careful ? SEG * 2 : SEG;
-  let beam = [{ r: rider, first: null, v: 0 }];
+  let beam = [{ r: { ...rider, shield: false }, first: null, v: 0 }];
   for (let depth = 0; depth < DEPTH; depth++) {
     const seen = new Map();
     for (const node of beam) {
@@ -46,7 +47,7 @@ export function plan(rider, lane, careful = false) {
         const r = { ...node.r };
         for (let i = 0; i < steps && !r.dead && !r.finished; i++) stepRider(r, a, null, dt);
         if (r.dead) continue;
-        const v = score(r, lane) - (a.jump ? 0.35 : 0) - (a.slam ? 0.2 : 0) - (a.brake ? 0.5 : 0);
+        const v = score(r, lane, goal) - (a.jump ? 0.35 : 0) - (a.slam ? 0.2 : 0) - (a.brake ? 0.5 : 0);
         const key = `${Math.round(r.d)},${Math.round(r.y * 1.5)},${Math.round(r.vd / 6)},${+r.grounded},${r.rail},${+r.prevJump}`;
         const old = seen.get(key);
         if (!old || old.v < v) seen.set(key, { r, first: node.first || a, v });
@@ -77,7 +78,7 @@ export function createBot(index, seed, level = 'hard') {
     name: who.name,
     aimDelay: () => lv.aim[0] + rnd() * (lv.aim[1] - lv.aim[0]),
     // call once per physics step, before stepping the bot's rider
-    drive(r) {
+    drive(r, goal = null) {
       if (r.dead || r.finished) {
         if (r.dead && !wasDead) {
           crashes = r.cp === lastCp ? crashes + 1 : 1;
@@ -95,7 +96,7 @@ export function createBot(index, seed, level = 'hard') {
         // a bot stuck on one stretch concentrates harder each time
         const focus = r.cp === lastCp ? Math.max(0, 1 - crashes * 0.22) : 1;
         if (rnd() < who.lapse * who.think * focus) frozen = who.lapseTime * (0.6 + rnd() * 0.8);
-        else input = plan(r, lane, stuck);
+        else input = plan(r, lane, stuck, goal);
       }
       return input;
     },

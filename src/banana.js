@@ -5,17 +5,22 @@ import { LENGTH, HAZARDS, CHECKPOINTS, GAPS, WALLS, VENTS, centerX, groundY, hal
 
 const MAX = 3, SLIP = 1.2;
 
-// one banana every so often, only where it is safe to ride over it
-function findSpots() {
+// somewhere it is safe to ride over
+export function isClear(at, d) {
+  return Math.abs(d) <= halfWidth(at) - 2
+    && !GAPS.some(g => at > g.s0 - 10 && at < g.s1 + 10) && !VENTS.some(v => Math.abs(v.s - at) < 8)
+    && !WALLS.some(w => at > w.s0 - 4 && at < w.s1 + 4 && Math.abs(w.d - d) < 2)
+    && !HAZARDS.some(h => Math.abs(h.s - at) < 14 && Math.abs(h.d - d) < h.r + h.amp + 2)
+    && !CHECKPOINTS.some(c => at > c.s - 3 && at < c.s + 6);
+}
+
+// one banana every so often
+export function findSpots() {
   const spots = [];
   for (let s = 95, k = 0; s < LENGTH - 140; s += 85, k++) {
     search: for (let ds = 0; ds < 60; ds += 3) for (const d of [[0, -3.5, 3.5], [3.5, 0, -3.5], [-3.5, 3.5, 0]][k % 3]) {
       const at = s + ds;
-      if (Math.abs(d) > halfWidth(at) - 2) continue;
-      if (GAPS.some(g => at > g.s0 - 10 && at < g.s1 + 10) || VENTS.some(v => Math.abs(v.s - at) < 8)) continue;
-      if (WALLS.some(w => at > w.s0 - 4 && at < w.s1 + 4 && Math.abs(w.d - d) < 2)) continue;
-      if (HAZARDS.some(h => Math.abs(h.s - at) < 14 && Math.abs(h.d - d) < h.r + h.amp + 2)) continue;
-      if (CHECKPOINTS.some(c => at > c.s - 3 && at < c.s + 6)) continue;
+      if (!isClear(at, d)) continue;
       spots.push({ s: at, d });
       break search;
     }

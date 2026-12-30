@@ -145,6 +145,10 @@ export function createAudio() {
           break;
         case 'finish': [72, 76, 79, 84, 88].forEach((n, i) => { voice(t + i * 0.11, 'square', hz(n), 0.45, 0.1, sfx, 0, 3000); voice(t + i * 0.11, 'triangle', hz(n - 12), 0.6, 0.2); }); break;
         case 'pickup': voice(t, 'triangle', 784, 0.1, 0.2); voice(t + 0.07, 'triangle', 1175, 0.16, 0.2); break;
+        case 'nitro': burst(t, 'bandpass', 400, 0.9, 0.5, sfx, 3200); voice(t, 'sawtooth', 110, 0.8, 0.16, sfx, 620, 2400); break;
+        case 'freeze': [96, 91, 88, 84].forEach((n, i) => voice(t + i * 0.06, 'triangle', hz(n), 0.5, 0.14)); burst(t, 'highpass', 5000, 0.7, 0.16); break;
+        case 'shieldOn': [76, 83, 88].forEach((n, i) => voice(t + i * 0.05, 'sine', hz(n), 0.4, 0.17)); break;
+        case 'shieldOff': burst(t, 'highpass', 3200, 0.35, 0.5); voice(t, 'triangle', 1900, 0.3, 0.2, sfx, 420); break;
         case 'toss': burst(t, 'bandpass', 900, 0.2, 0.3, sfx, 2800); break;
         case 'slip': voice(t, 'sine', 900, 0.45, 0.3, sfx, 140); burst(t, 'highpass', 1800, 0.3, 0.25); break;
         case 'vent': burst(t, 'bandpass', 500, 0.6, 0.55, sfx, 4200); voice(t, 'sine', 130, 0.4, 0.3, sfx, 560); break;

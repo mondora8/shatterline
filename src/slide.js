@@ -67,15 +67,21 @@ export function createAvalanche(scene) {
   const beaconL = add(new THREE.SphereGeometry(0.28, 12, 8), lamp(0xff8a00, 5), -2.2, 6.35, 2.2), beaconR = add(new THREE.SphereGeometry(0.28, 12, 8), lamp(0xff2040, 5), 2.2, 6.35, 2.2);
   machine.visible = false; scene.add(machine);
 
-  let look = {};
+  let look = {}, iced = 0;
+  const ICE = new THREE.Color(0x4fc3ff), DEEP = new THREE.Color(0x0e4f9c);
   return {
     setTheme(c) {
-      look = c;
+      look = c; iced = 0;
       const u = cloud.material.uniforms; u.lit.value.setRGB(...c.lit); u.dark.value.setRGB(...c.dark); u.under.value.setRGB(...(c.under || [0, 0, 0]));
       rockMat.color.setRGB(...c.chunk); rockMat.emissive.setRGB(...(c.hot ? [0.5, 0.09, 0.01] : [0.02, 0.025, 0.035]));
       machine.visible = false;
     },
-    update(aS, t, rider) {
+    update(aS, t, rider, frost = 0) {
+      if (frost !== iced) { // stopped by a freeze: the whole front turns to ice
+        this.setTheme(look); iced = frost;
+        const u = cloud.material.uniforms; u.lit.value.lerp(ICE, frost * 0.85); u.dark.value.lerp(DEEP, frost * 0.8); u.under.value.multiplyScalar(1 - frost);
+        rockMat.color.lerp(ICE, frost * 0.8); rockMat.emissive.lerp(DEEP, frost * 0.6);
+      }
       const on = aS > -150; cloud.visible = rocks.visible = on; machine.visible = !!look.machine && aS > -100;
       if (!on) return;
       const hw = halfWidth(Math.max(0, aS)) + 2;

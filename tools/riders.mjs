@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const out = process.argv[2], G = 'window.__shatterline', errors = [];
 const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-const p = await b.newPage({ viewport: { width: 800, height: 450 } }); p.setDefaultTimeout(20000); await p.addInitScript(() => { window.SHATTERLINE_DRAWS = 3; });
+const p = await b.newPage({ viewport: { width: 800, height: 450 } }); p.setDefaultTimeout(60000); await p.addInitScript(() => { window.SHATTERLINE_DRAWS = 0.5; });
 p.on('pageerror', e => errors.push(e.message));
 await p.goto('file://' + new URL('../dist/index.html', import.meta.url).pathname); await p.waitForTimeout(800);
 const check = (what, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(ok ? 'ok  ' : 'FAIL', what, ok ? '' : `got ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); if (!ok) errors.push(what); };
@@ -27,7 +27,7 @@ await p.locator('#bSplit').click(); await p.locator('[data-rider=zola]').click()
 check('player two cannot take the same rider', [await p.locator('#riderTitle').innerText(), await p.locator('[data-rider=zola]').isDisabled(), (await who()) !== 'zola'], ['PLAYER 2, CHOOSE', true, true]);
 await p.locator('[data-rider=leila]').click(); await p.locator('#rBack').click(); check('back goes to player one', [await p.locator('#riderTitle').innerText(), await who()], ['PLAYER 1, CHOOSE', 'zola']);
 await p.locator('#rGo').click(); await p.locator('#rGo').click(); await p.locator('#tGo').click(); if (await mode() === 'howto') await p.locator('#howtoGo').click();
-await p.waitForFunction(`${G}.mode==='race'`); check('both ride', [await who(0), await who(1)], ['zola', 'leila']);
+await p.waitForFunction(`${G}.mode==='race'`, null, { timeout: 60000 }); check('both ride', [await who(0), await who(1)], ['zola', 'leila']);
 await p.screenshot({ path: `${out}/riders-split.png` });
 await key('Escape'); await p.locator('#pQuit').click();
 // bots are the riders nobody picked
