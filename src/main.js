@@ -747,6 +747,7 @@ function frame(now) {
 }
 
 function tick(dt) {
+  audio.setMenu(menuModes.includes(mode)); // the menu song never plays over a ride
   input.poll();
   // an online race cannot be stopped: the menu sits on top while it carries on
   const live = kind === 'online' && mode === 'paused';
@@ -1361,7 +1362,7 @@ click('setUnlock', () => { save.unlockAll = !save.unlockAll; persist(); syncSett
 for (const [id, k] of [['setMusic', 'music'], ['setSfx', 'sfx']]) $(id).addEventListener('input', e => { save[k] = +e.target.value; audio.init(); audio.setVolumes(save.music, save.sfx); persist(); });
 $('pauseBtn').addEventListener('click', pause);
 for (const el of document.querySelectorAll('.screen button')) el.addEventListener('pointerenter', () => { if (el.dataset.rider) return; const i = items().indexOf(el); if (i >= 0) focus(i); });
-addEventListener('pointerdown', () => audio.init());
+for (const e of ['pointerdown', 'pointerup']) addEventListener(e, () => audio.init()); // phones allow sound only once the finger lifts
 addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 addEventListener('touchstart', () => { input.device = 'touch'; showControls(); }, { passive: true });
@@ -1373,7 +1374,7 @@ window.__shatterline = {
   loadTrack, openTracks, showTrack, openRiders, cast: CAST,
   ride(id, id2) { save.rider = id; if (id2) save.rider2 = id2; drawField(); resetRace(); },
   start: (k, level, track) => { save.seen = true; if (level) save.level = level; if (track) save.map = track; start(k === true ? 'versus' : k || 'solo', true); },
-  bananas, boosters, groundAt: groundY,
+  menuSong: audio.menuSong, bananas, boosters, groundAt: groundY,
   setReplay(run) {
     if (!run) { replay = null; return; }
     let i = 0;

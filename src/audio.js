@@ -1,6 +1,7 @@
-// All sound is synthesised here: the effects, and the music from music.js. Only the
-// countdown is a recording: a woman's voice, made by tools/voice.py.
+// All sound is synthesised here: the effects, and the music from music.js. The
+// recordings are the countdown, a woman's voice made by tools/voice.py, and the menu song.
 import { createMusic } from './music.js';
+import { createMenuSong } from './menusong.js';
 import three from './voice/three.mp3';
 import two from './voice/two.mp3';
 import one from './voice/one.mp3';
@@ -12,9 +13,10 @@ export function createAudio() {
   let tracks, track = 'amapiano', place = { wind: 1, drone: null }, drone = null;
   const spoken = {};
   let talking = null;
+  const menu = createMenuSong();
 
   function init() {
-    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); menu.unlock(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     ctx = new AC();
@@ -55,6 +57,7 @@ export function createAudio() {
     nextTime = ctx.currentTime + 0.1;
     timer = setInterval(schedule, 30);
     ctx.resume();
+    menu.unlock(ctx, master);
   }
 
   const hz = n => 440 * Math.pow(2, (n - 69) / 12);
@@ -101,10 +104,11 @@ export function createAudio() {
   return {
     init,
     setVolumes(m, s) {
-      musicVol = m; sfxVol = s;
+      musicVol = m; sfxVol = s; menu.setVolume(m);
       if (ctx) { music.gain.value = m * 0.5; sfx.gain.value = s; }
     },
     setPlaying(v) { playing = v; },
+    setMenu: menu.set, menuSong: menu.song,
     setPlace(p) { place = p; },
     setTrack(name) { if (name !== track) { track = name; step = 0; } },
     // continuous layers, driven once per frame

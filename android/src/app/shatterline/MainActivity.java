@@ -35,9 +35,11 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 if (!HOST.equals(req.getUrl().getHost())) return null; // fonts, online play
-                if ("/".equals(req.getUrl().getPath())) {
+                boolean page = "/".equals(req.getUrl().getPath());
+                if (page || "/menu.mp3".equals(req.getUrl().getPath())) {
                     try {
-                        return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
+                        return page ? new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"))
+                                : new WebResourceResponse("audio/mpeg", null, getAssets().open("menu.mp3"));
                     } catch (IOException e) {
                         throw new RuntimeException(e);
                     }
