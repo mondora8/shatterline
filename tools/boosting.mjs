@@ -27,8 +27,4 @@ const phone = await open(true), desk = await open(false);
 console.log('PHONE'); await tour(phone, async p => { const h = await p.locator('[data-t="0:use"]').boundingBox(); const c=await p.context().newCDPSession(p);await c.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:h.x+h.width/2,y:h.y+h.height/2}]});await p.evaluate(`${G}.advance(0.05)`);await c.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}); console.log('button', JSON.stringify(h)); }, 'phone');
 console.log('KEYBOARD'); await tour(desk, async p => { await p.keyboard.down('KeyQ'); await p.evaluate(`${G}.advance(0.05)`); await p.keyboard.up('KeyQ'); }, 'desk');
 for (const kind of ['solo', 'practice']) console.log(kind, 'boosters on:', await phone.evaluate(`(()=>{${G}.start('${kind}',null,'glacier');${G}.freeze();${G}.advance(4);return ${G}.boosters.on+' button '+getComputedStyle(document.querySelector('[data-t="0:use"]')).display})()`));
-await phone.evaluate(`${G}.start('versus',null,'city');${G}.freeze();${G}.advance(4);${G}.boosters.give(${G}.players[0],'nitro');${G}.boosters.give(${G}.players[1],'freeze');${G}.players[1].sim.shield=true;${G}.advance(0.1)`);
-await shot(phone, 'split'); console.log('P2', await info(phone, 1));
-await desk.evaluate(`${G}.start('versus',null,'city');${G}.freeze();${G}.advance(4);${G}.boosters.give(${G}.players[1],'freeze')`);
-await desk.keyboard.down(','); await desk.evaluate(`${G}.advance(0.1)`); await desk.keyboard.up(','); console.log('P2 pressed , ->', await info(desk, 1));
 console.log(errors.length ? errors.join('\n') : 'no errors'); await b.close();

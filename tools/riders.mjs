@@ -22,16 +22,10 @@ await p.locator('[data-rider=viktor]').hover(); await p.waitForTimeout(150); che
 await p.locator('[data-rider=viktor]').click(); check('a click shows', [await mode(), await who()], ['riders', 'viktor']);
 await p.locator('[data-rider=viktor]').click(); check('a second click picks', await mode(), 'tracks');
 await p.reload(); await p.waitForTimeout(800); check('remembered after a reload', await who(), 'viktor');
-// split screen
-await p.locator('#bSplit').click(); await p.locator('[data-rider=zola]').click(); await p.locator('#rGo').click();
-check('player two cannot take the same rider', [await p.locator('#riderTitle').innerText(), await p.locator('[data-rider=zola]').isDisabled(), (await who()) !== 'zola'], ['PLAYER 2, CHOOSE', true, true]);
-await p.locator('[data-rider=leila]').click(); await p.locator('#rBack').click(); check('back goes to player one', [await p.locator('#riderTitle').innerText(), await who()], ['PLAYER 1, CHOOSE', 'zola']);
-await p.locator('#rGo').click(); await p.locator('#rGo').click(); await p.locator('#tGo').click(); if (await mode() === 'howto') await p.locator('#howtoGo').click();
-await p.waitForFunction(`${G}.mode==='race'`, null, { timeout: 60000 }); check('both ride', [await who(0), await who(1)], ['zola', 'leila']);
-await p.screenshot({ path: `${out}/riders-split.png` });
-await key('Escape'); await p.locator('#pQuit').click();
+check('no two-player mode', await p.locator('#bSplit').count(), 0);
 // bots are the riders nobody picked
 await p.locator('#bBots').click(); await p.locator('#d-easy').click(); await p.locator('[data-rider=thabo]').click(); await p.locator('#rGo').click(); await p.locator('#tGo').click();
+if (await mode() === 'howto') await p.locator('#howtoGo').click();
 await p.waitForFunction(`${G}.mode==='race'`); const five = await p.evaluate(`${G}.players.map(q=>q.model.who.id)`);
 check('five different riders race', [five[0], new Set(five).size], ['thabo', 5]);
 await p.waitForTimeout(1500); await p.screenshot({ path: `${out}/riders-bots.png` });

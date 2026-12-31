@@ -1,4 +1,4 @@
-// Menus and modes: unlocking, practice, split screen on every track, phone layout.
+// Menus and modes: unlocking, practice, a bot race on every track, phone layout.
 // node tools/flows.mjs <outdir>
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
@@ -54,19 +54,19 @@ for (let i = 0; i < 5; i++) {
 }
 await p.locator('#tBack').click(); await p.locator('#rBack').click();
 
-// split screen on every track, both riders keeping their own checkpoint and chase
+// a race on every track, each rider keeping their own checkpoint and chase
 await p.close();
 const q = await open({ viewport: { width: 1280, height: 720 } }, { seen: true, course: 4, unlockAll: true });
 for (const id of ids) {
-  const r = await q.evaluate(`(()=>{const g=${G};g.start('versus',null,'${id}');g.freeze();g.advance(4);
+  const r = await q.evaluate(`(()=>{const g=${G};g.start('bots','easy','${id}');g.freeze();g.advance(4);
     const [a,c]=g.players;const cps=a.sim;
-    // player one rides on to the second gate, player two stays behind
+    // you ride on to the second gate, the bot stays behind
     a.sim.cp=2;a.sim.dead=true;a.sim.deadT=1;g.advance(0.9);
     return {p1:[a.sim.cp,Math.round(a.sim.s),Math.round(a.sim.aS)],p2:[c.sim.cp,Math.round(c.sim.s),Math.round(c.sim.aS)]}})()`);
-  await shoot(q, { path: `${out}/4-split-${id}.png` });
-  console.log('split', id.padEnd(11), JSON.stringify(r));
+  await shoot(q, { path: `${out}/4-race-${id}.png` });
+  console.log('race', id.padEnd(11), JSON.stringify(r));
 }
-await finish(q); console.log('split results:', (await txt(q, '#results h2')));
+await finish(q); console.log('race results:', (await txt(q, '#results h2')));
 // against bots on the hardest mountain
 await q.evaluate(`${G}.start('bots','hard','apocalypse'); ${G}.advance(8)`); await shoot(q, { path: `${out}/5-bots.png` });
 console.log('bots:', await txt(q, '.place'), await txt(q, '.who'));

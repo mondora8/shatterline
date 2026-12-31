@@ -25,14 +25,14 @@ const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`
 
 // ---------------------------------------------------------------- saved data
 const KEY = 'shatterline.v1';
-const save = { bests: {}, done: {}, map: 'glacier', unlockAll: false, seen: false, hinted: false, music: 0.6, track: 'mix', sfx: 0.8, shake: true, glow: true, split: 'side', level: 'hard', rider: 'kai', rider2: 'zola' };
+const save = { bests: {}, done: {}, map: 'glacier', unlockAll: false, seen: false, hinted: false, music: 0.6, track: 'mix', sfx: 0.8, shake: true, glow: true, split: 'side', level: 'hard', rider: 'kai' };
 try { Object.assign(save, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* storage unavailable */ }
 // the courses changed, so older times no longer compare (tracks already opened stay open)
 if (save.course !== 4) { if (save.course !== 3) save.done = {}; save.bests = {}; save.course = 4; delete save.best; }
 if (!TRACK_LIST.some(t => t.id === save.map)) save.map = 'glacier';
 const castAt = id => CAST.findIndex(c => c.id === id);
 if (castAt(save.rider) < 0) save.rider = 'kai';
-if (castAt(save.rider2) < 0 || save.rider2 === save.rider) save.rider2 = CAST.find(c => c.id !== save.rider).id;
+delete save.rider2; // left over from when two could play on one screen
 // finishing a track opens the next one; practice is open everywhere
 const unlocked = i => i === 0 || save.unlockAll || !!save.done[TRACK_LIST[i - 1].id];
 const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* ignore */ } };
@@ -116,23 +116,22 @@ function castRiders() {
   const mine = CAST[castAt(save.rider)];
   players.forEach((p, i) => {
     if (i >= racers()) return;
-    p.model.wear(i === 0 ? mine : versus ? CAST[castAt(save.rider2)] : kind === 'online' ? CAST[theirs] || CAST[(castAt(save.rider) + 1) % CAST.length] : field[i - 1]);
+    p.model.wear(i === 0 ? mine : kind === 'online' ? CAST[theirs] || CAST[(castAt(save.rider) + 1) % CAST.length] : field[i - 1]);
   });
 }
 const colorOf = p => '#' + p.model.who.tag.toString(16).padStart(6, '0');
 
-// kind: 'solo' time trial, 'versus' split screen, 'bots' against four AI riders, 'online' against a matched player
+// kind: 'solo' time trial, 'bots' against four AI riders, 'online' against a matched player
 let kind = 'solo', ending = false, standingsAge = 0;
 let match = null, alone = false, host = false, quiet = 0, sent = 0;
 // private room (null for quick match), which race of this pairing it is, and who has asked to go
 let room = null, round = 0, meReady = false, theyReady = false;
 const send = m => match?.send({ ...m, round });
 const chasing = () => kind !== 'practice';
-const humans = () => (versus ? 2 : 1);
 // an online race is split too: your run in one half, your rival's in the other
 const duel = () => kind === 'online' && !alone;
-const panes = () => (versus || duel() ? 2 : 1);
-const racers = () => (kind === 'bots' ? 5 : kind === 'online' ? (alone ? 1 : 2) : humans());
+const panes = () => (duel() ? 2 : 1);
+const racers = () => (kind === 'bots' ? 5 : kind === 'online' ? (alone ? 1 : 2) : 1);
 const riders = () => players.slice(0, racers());
 
 const tags = new Map();
@@ -160,7 +159,7 @@ const standings = () => players.slice(0, racers()).sort((a, b) =>
   (a.sim.finished ? a.sim.finishTime : 1e6 - a.sim.s) - (b.sim.finished ? b.sim.finishTime : 1e6 - b.sim.s));
 
 const COUNT = 1.2, CALLS = ['', 'one', 'two', 'three']; // seconds for each number of the countdown
-let mode = 'title', versus = false, clock = 0, acc = 0, countdown = 0, endTimer = 0, winner = -1;
+let mode = 'title', clock = 0, acc = 0, countdown = 0, endTimer = 0, winner = -1;
 let replay = null, inspect = null, frozen = false, glowOff = false, slow = 0;
 
 const snapshot = p => { p.prev.s = p.sim.s; p.prev.d = p.sim.d; p.prev.y = p.sim.y; p.prev.aS = p.sim.aS; };
@@ -180,7 +179,7 @@ function resetRace() {
   players.forEach(p => {
     p.sim = createRider();
     p.sim.noChase = !chasing();
-    p.sim.d = versus ? (p.i ? 2.2 : -2.2) : kind === 'bots' ? [0, -3, 3, -5.5, 5.5][p.i] : kind === 'online' ? (!p.i === host ? -2.2 : 2.2) : 0;
+    p.sim.d = kind === 'bots' ? [0, -3, 3, -5.5, 5.5][p.i] : kind === 'online' ? (!p.i === host ? -2.2 : 2.2) : 0;
     p.remote = kind === 'online' && p.i === 1;
     p.net = null; p.netAge = 0;
     p.bot = kind === 'bots' && p.i > 0 ? createBot(p.i - 1, seed, save.level) : null;
@@ -207,7 +206,7 @@ function buildHud() {
     const el = document.createElement('div');
     el.className = `pane p${p.i + 1}`;
     el.innerHTML = `<div class="danger"></div><div class="flash"></div>
-      <div class="top"><div class="left"><b class="who">${versus ? `P${p.i + 1} · ${p.model.who.name}` : kind === 'bots' ? 'VS 4 BOTS · ' + LEVELS[save.level].label : kind === 'online' ? nameOf(p) : kind === 'practice' ? 'PRACTICE' : 'TIME TRIAL'}</b><span class="sec"></span><div class="time"></div><div class="place"></div></div><div class="right"><span class="spd"></span><span class="deaths"></span><span class="ban"></span><span class="pack"></span></div></div>
+      <div class="top"><div class="left"><b class="who">${kind === 'bots' ? 'VS 4 BOTS · ' + LEVELS[save.level].label : kind === 'online' ? nameOf(p) : kind === 'practice' ? 'PRACTICE' : 'TIME TRIAL'}</b><span class="sec"></span><div class="time"></div><div class="place"></div></div><div class="right"><span class="spd"></span><span class="deaths"></span><span class="ban"></span><span class="pack"></span></div></div>
       <div class="mirror"><span></span></div>
       <div class="msg"></div><div class="hint"></div>
       <div class="bottom"><span class="gap"></span><div class="bar"><i class="ava"></i>${others.map(q => `<i class="rival" style="background:${colorOf(q)}"></i>`).join('')}<i class="dot"></i></div><span class="togo"></span></div>`;
@@ -239,14 +238,12 @@ const causeText = c => (Object.hasOwn(CAUSES[TRACK.id], c) ? CAUSES[TRACK.id][c]
 
 function hintFor(p) {
   const s = p.sim.s, dev = input.device;
-  const key = versus ? null : dev;
-  const k = (keys, pad, touch) => key === 'pad' ? pad : key === 'touch' ? touch : keys;
-  const two = (a, b) => (p.i ? b : a);
+  const k = (keys, pad, touch) => dev === 'pad' ? pad : dev === 'touch' ? touch : keys;
   if (TRACK.id === 'glacier' && !(save.hinted && save.done.glacier)) {
-    if (s < 66) return `Steer with <b>${versus ? two('A / D', '← / →') : k('A / D', 'the left stick', 'the joystick')}</b>`;
-    if (s > 100 && s < 160) return `<b>${versus ? two('SPACE', '↑') : k('SPACE', 'A', 'JUMP')}</b> to jump. Hold it to fly higher`;
-    if (s > 172 && s < 228) return `<b>${versus ? two('S', '↓') : k('S', 'LT', 'BRAKE')}</b> brakes for tight lines, but the avalanche never does`;
-    if (s > 978 && s < 1003) return `Over the cliff, press <b>${versus ? two('LEFT SHIFT', 'RIGHT SHIFT') : k('SHIFT', 'X', 'SLAM')}</b> to air-slam`;
+    if (s < 66) return `Steer with <b>${k('A / D', 'the left stick', 'the joystick')}</b>`;
+    if (s > 100 && s < 160) return `<b>${k('SPACE', 'A', 'JUMP')}</b> to jump. Hold it to fly higher`;
+    if (s > 172 && s < 228) return `<b>${k('S', 'LT', 'BRAKE')}</b> brakes for tight lines, but the avalanche never does`;
+    if (s > 978 && s < 1003) return `Over the cliff, press <b>${k('SHIFT', 'X', 'SLAM')}</b> to air-slam`;
   }
   if (save.done[TRACK.id] && kind !== 'practice') return '';
   return TIPS.find(([a, b]) => s > a && s < b)?.[2] || '';
@@ -375,7 +372,7 @@ function handle(p, e) {
         const place = standings().indexOf(p) + 1;
         ending = true; endTimer = 2.0;
         toast(p, place === 1 ? 'YOU WIN' : `${ordinal(place)} PLACE`, 3, 'gold');
-      } else if (winner < 0) { winner = p.i; endTimer = 2.0; toast(p, versus ? 'YOU WIN' : 'FINISH', 3, 'gold'); }
+      } else if (winner < 0) { winner = p.i; endTimer = 2.0; toast(p, 'FINISH', 3, 'gold'); }
       else toast(p, 'FINISH', 3, 'gold');
       break;
   }
@@ -432,7 +429,7 @@ function hazardSounds(p) {
 }
 
 // ---------------------------------------------------------------- bananas
-const throwKey = p => (versus ? (p.i ? '.' : 'E') : input.device === 'touch' ? 'BANANA' : input.device === 'pad' ? 'Y' : 'E');
+const throwKey = p => (input.device === 'touch' ? 'BANANA' : input.device === 'pad' ? 'Y' : 'E');
 const bananas = createBananas(scene, {
   onEvent(type, p, info) {
     const human = !p.bot;
@@ -451,7 +448,7 @@ const bananas = createBananas(scene, {
 });
 
 // ---------------------------------------------------------------- boosters
-const useKey = p => (versus ? (p.i ? ',' : 'Q') : input.device === 'touch' ? 'BOOST' : input.device === 'pad' ? 'D-PAD UP' : 'Q');
+const useKey = p => (input.device === 'touch' ? 'BOOST' : input.device === 'pad' ? 'D-PAD UP' : 'Q');
 const boosters = createBoosters(scene, {
   onEvent(type, p, item) {
     if (type === 'pickup') {
@@ -596,7 +593,7 @@ function rivalLeft() {
 function openOnlineMenu() {
   match?.close(); match = null;
   loadTrack(save.map);
-  kind = 'online'; versus = false; mode = 'lobby'; alone = false;
+  kind = 'online'; mode = 'lobby'; alone = false;
   audio.setPlaying(false); audio.ambience({}); $('count').textContent = '';
   resetRace();
   show('online');
@@ -605,7 +602,7 @@ function openOnlineMenu() {
 function openLobby(wanted) {
   match?.close();
   room = wanted;
-  kind = 'online'; versus = false; mode = 'lobby'; alone = false; host = false; round = 0; meReady = theyReady = false; theirs = -1;
+  kind = 'online'; mode = 'lobby'; alone = false; host = false; round = 0; meReady = theyReady = false; theirs = -1;
   audio.setPlaying(false); audio.ambience({}); $('count').textContent = '';
   resetRace();
   $('lobbyCode').textContent = '';
@@ -767,7 +764,7 @@ function tick(dt) {
   }
   const racing = mode === 'race' || (live && back === 'race');
   if (racing) {
-    for (let i = 0; i < humans(); i++) players[i].input = mode === 'paused' ? {} : input.read(i, versus);
+    players[0].input = mode === 'paused' ? {} : input.read();
     acc += dt;
     let stepped = false;
     while (acc >= STEP) {
@@ -824,8 +821,8 @@ function tick(dt) {
     quiet += dt;
     if (quiet > 8) rivalLeft();
   }
-  if (mode !== 'title') bananas.update(dt, clock, players.slice(0, humans()), p => !p.remote);
-  if (mode !== 'title') boosters.update(clock, players.slice(0, humans()));
+  if (mode !== 'title') bananas.update(dt, clock, [players[0]], p => !p.remote);
+  if (mode !== 'title') boosters.update(clock, [players[0]]);
   for (const p of players) if (p.sim.freeze > 0) p.still += dt; // a frozen slide holds its pose
   powder.update(dt); sparks.update(dt);
   world.update(clock);
@@ -946,10 +943,10 @@ function focus(i) {
   focusAt = (i + list.length) % list.length;
   list[focusAt].focus({ preventScroll: false });
 }
-// touch gets the stick and buttons; a mouse gets the stick alone (not in one-screen versus)
+// touch gets the stick and buttons; a mouse gets the stick alone
 function showControls() {
   const touching = input.device === 'touch';
-  $('touch').hidden = !((mode === 'race' || mode === 'count') && (touching || !versus));
+  $('touch').hidden = !(mode === 'race' || mode === 'count');
   $('touch').classList.toggle('desk', !touching);
 }
 function show(name) {
@@ -965,7 +962,7 @@ function show(name) {
 function toTitle() {
   if (mode === 'riders') dress();
   match?.close(); match = null;
-  mode = 'title'; kind = 'solo'; versus = false; audio.setPlaying(false); $('count').textContent = '';
+  mode = 'title'; kind = 'solo'; audio.setPlaying(false); $('count').textContent = '';
   resetRace();
   const beaten = TRACK_LIST.filter(t => save.done[t.id]).length;
   $('bestline').textContent = beaten ? `${beaten} OF ${TRACK_LIST.length} MOUNTAINS SURVIVED` : 'ONE HIT AND YOU SHATTER';
@@ -973,7 +970,7 @@ function toTitle() {
 }
 
 function start(k, skipHowto) {
-  kind = k; versus = k === 'versus';
+  kind = k;
   if (!save.seen && !skipHowto) { openHowto(true); return; }
   if (k === 'online') return openOnlineMenu();
   match?.close(); match = null;
@@ -987,7 +984,7 @@ function begin() {
   mode = 'count'; countdown = COUNT * 3;
   $('count').textContent = '3'; audio.play('count', 'three'); playTrack(); mixTurn++; audio.setPlaying(true);
   buildHud();
-  $('touch').className = `${versus ? 'versus' : duel() ? 'duel' : ''} ${kind === 'solo' || kind === 'practice' ? 'nobanana' : ''}`;
+  $('touch').className = `${duel() ? 'duel' : ''} ${kind === 'solo' || kind === 'practice' ? 'nobanana' : ''}`;
   $('pRestart').hidden = kind === 'online';
   $('rAgain').textContent = kind !== 'online' ? 'RIDE AGAIN' : room ? 'REMATCH' : 'NEW MATCH';
   input.clear();
@@ -1026,7 +1023,7 @@ function syncSettings() {
   $('setTrack').textContent = `TRACK: ${TRACKS[save.track] ? TRACKS[save.track].name : 'AMAPIANO + AFROBEATS'}`;
   $('setShake').textContent = `SCREEN SHAKE: ${save.shake ? 'ON' : 'OFF'}`;
   $('setGlow').textContent = `NEON GLOW: ${save.glow && !glowOff ? 'ON' : 'OFF'}`;
-  $('setSplit').textContent = `SPLIT SCREEN: ${save.split === 'side' ? 'SIDE BY SIDE' : 'STACKED'}`;
+  $('setSplit').textContent = `ONLINE SPLIT SCREEN: ${save.split === 'side' ? 'SIDE BY SIDE' : 'STACKED'}`;
   $('setReset').textContent = Object.keys(save.bests).length ? 'ERASE BEST TIMES' : 'NO BEST TIMES YET';
   $('setUnlock').textContent = `ALL TRACKS UNLOCKED: ${save.unlockAll ? 'ON' : 'OFF'}`;
 }
@@ -1055,7 +1052,7 @@ function showResults() {
   const r = players[winner].sim;
   // whoever got down opens the next mountain (practice does not count)
   let opened = '';
-  if (chasing() && players.slice(0, humans()).some(p => p.sim.finished)) {
+  if (chasing() && players[0].sim.finished) {
     const i = TRACK_LIST.indexOf(TRACK), next = TRACK_LIST[i + 1];
     if (next && !unlocked(i + 1)) opened = `<p class="opened">NEW TRACK UNLOCKED: ${next.name}</p>`;
     save.done[TRACK.id] = true; persist();
@@ -1078,12 +1075,6 @@ function showResults() {
     $('resTitle').textContent = place === 1 ? 'YOU WIN THE RACE' : `YOU FINISHED ${ordinal(place).toUpperCase()}`;
     ending = false; standingsAge = 0;
     html = standingsHtml();
-  } else if (versus) {
-    const o = players[1 - winner].sim;
-    $('resTitle').textContent = `PLAYER ${winner + 1} WINS`;
-    html = `<div class="big">${fmt(r.finishTime)}</div>
-      <p>Player ${winner + 1}: ${r.deaths} shatter${r.deaths === 1 ? '' : 's'}</p>
-      <p>Player ${2 - winner}: ${Math.max(0, Math.round(LENGTH - o.s))} m short, ${o.deaths} shatter${o.deaths === 1 ? '' : 's'}</p>`;
   } else if (kind === 'practice') {
     $('resTitle').textContent = 'PRACTICE COMPLETE';
     html = `<div class="big">${fmt(r.finishTime)}</div><p>${r.deaths} shatter${r.deaths === 1 ? '' : 's'} · practice times are not recorded</p>`;
@@ -1108,7 +1099,7 @@ function checkRotate() {
 }
 
 // ---------------------------------------------------------------- rider select
-let picking = 'solo', choosing = 0, face = 0, faceTo = 0, spin = 0.3, spinTo = 0.3, held = null, arriving = false;
+let picking = 'solo', face = 0, faceTo = 0, spin = 0.3, spinTo = 0.3, held = null, arriving = false;
 const standAt = new THREE.Vector3();
 // a dark stage around the rider, so the light can suit faces instead of ice
 const stage = new THREE.Group(), stageRing = new THREE.MeshBasicMaterial({ fog: false });
@@ -1122,26 +1113,23 @@ const stage = new THREE.Group(), stageRing = new THREE.MeshBasicMaterial({ fog: 
   stage.add(new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false })), floor, ring);
   stage.visible = false; scene.add(stage);
 }
-function openRiders(k, who = 0) {
-  picking = k; choosing = who;
+function openRiders(k) {
+  picking = k;
   match?.close(); match = null;
   loadTrack(save.map);
-  mode = 'riders'; kind = 'solo'; versus = false; audio.setPlaying(false); audio.ambience({});
+  mode = 'riders'; kind = 'solo'; audio.setPlaying(false); audio.ambience({});
   resetRace();
   standAt.set(centerX(0), groundY(0, 0, 0) + 4, 0); // clear of the snow and the start gate
   stage.position.copy(standAt);
-  $('riderTitle').textContent = k !== 'versus' ? 'CHOOSE YOUR RIDER' : `PLAYER ${who + 1}, CHOOSE`;
-  document.querySelectorAll('#riderList button').forEach((b, i) => { b.disabled = who === 1 && CAST[i].id === save.rider; });
-  showRider(castAt(who ? save.rider2 : save.rider), true);
+  showRider(castAt(save.rider), true);
   arriving = true; show('riders'); arriving = false; // the first name takes focus for a moment
   focusRider();
 }
-const focusRider = () => focus(items().findIndex(b => b.dataset.rider === CAST[castAt(choosing ? save.rider2 : save.rider)].id));
+const focusRider = () => focus(items().findIndex(b => b.dataset.rider === CAST[castAt(save.rider)].id));
 function showRider(i, first) {
   const c = CAST[i];
   if (!first && players[0].model.who === c) return;
-  if (choosing) save.rider2 = c.id;
-  else { save.rider = c.id; if (save.rider2 === c.id) save.rider2 = CAST[(i + 1) % CAST.length].id; }
+  save.rider = c.id;
   players[0].model.wear(c); players[0].model.setVisible(true);
   // open on the face, then pull back to show the clothes and the board
   if (!faceTo) face = 1;
@@ -1153,12 +1141,11 @@ function showRider(i, first) {
 }
 function chooseRider() {
   persist();
-  if (picking === 'versus' && !choosing) return openRiders('versus', 1);
   drawField();
   dress();
   openTracks(picking);
 }
-const ridersBack = () => (choosing ? openRiders(picking, 0) : toTitle());
+const ridersBack = () => toTitle();
 function zoomFace() { faceTo = faceTo ? 0 : 1; $('rZoom').textContent = faceTo ? 'FULL VIEW' : 'CLOSE UP'; }
 function riderCamera(dt) {
   const p = players[0], cam = p.cam, { rig } = p.model;
@@ -1198,7 +1185,7 @@ const PREVIEW = { glacier: 620, forest: 1130, inferno: 380, city: 800, apocalyps
 function openTracks(k) {
   picking = k;
   match?.close(); match = null;
-  mode = 'tracks'; kind = 'solo'; versus = false; audio.setPlaying(false); audio.ambience({});
+  mode = 'tracks'; kind = 'solo'; audio.setPlaying(false); audio.ambience({});
   showTrack(TRACK_LIST.findIndex(t => t.id === save.map), true);
   show('tracks');
   focus(shown);
@@ -1231,7 +1218,7 @@ function showTrack(i, reset) {
   $('tGo').textContent = !open ? 'LOCKED' : picking === 'online' ? 'RACE HERE' : picking === 'practice' ? 'PRACTISE' : 'DROP IN';
   $('tGo').disabled = !open;
 }
-const tracksBack = () => openRiders(picking, picking === 'versus' ? 1 : 0);
+const tracksBack = () => openRiders(picking);
 function chooseTrack() {
   if (picking !== 'practice' && !unlocked(shown)) return;
   save.map = TRACK_LIST[shown].id; persist();
@@ -1314,7 +1301,6 @@ click('bBots', () => { show('diff'); focus(Object.keys(LEVELS).indexOf(save.leve
 for (const level of Object.keys(LEVELS)) click(`d-${level}`, () => { save.level = level; persist(); openRiders('bots'); });
 click('dBack', toTitle);
 click('bVersus', () => openRiders('online'));
-click('bSplit', () => openRiders('versus'));
 click('oQuick', () => openLobby(null));
 click('oCreate', () => openLobby({ host: true }));
 click('oJoin', () => { $('joinCode').value = ''; $('joinMsg').textContent = ''; show('join'); });
@@ -1338,10 +1324,8 @@ click('howtoGo', () => { save.seen = true; persist(); if (howtoStarts) start(kin
 click('pResume', resume);
 click('pCheck', () => {
   resume();
-  for (let i = 0; i < humans(); i++) {
-    const p = players[i];
-    if (!p.sim.dead && !p.sim.finished) { p.sim.dead = true; p.sim.deadT = 1; p.sim.deaths++; }
-  }
+  const r = players[0].sim;
+  if (!r.dead && !r.finished) { r.dead = true; r.deadT = 1; r.deaths++; }
 });
 click('pRestart', () => start(kind, true));
 click('pSettings', openSettings);
@@ -1372,8 +1356,8 @@ canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); pause(); 
 window.__shatterline = {
   get mode() { return mode; }, players,
   loadTrack, openTracks, showTrack, openRiders, cast: CAST,
-  ride(id, id2) { save.rider = id; if (id2) save.rider2 = id2; drawField(); resetRace(); },
-  start: (k, level, track) => { save.seen = true; if (level) save.level = level; if (track) save.map = track; start(k === true ? 'versus' : k || 'solo', true); },
+  ride(id) { save.rider = id; drawField(); resetRace(); },
+  start: (k, level, track) => { save.seen = true; if (level) save.level = level; if (track) save.map = track; start(k || 'solo', true); },
   menuSong: audio.menuSong, bananas, boosters, groundAt: groundY,
   setReplay(run) {
     if (!run) { replay = null; return; }

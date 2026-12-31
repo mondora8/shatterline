@@ -33,7 +33,7 @@ await fingers('touchEnd', []); await log(ph, 'all lifted');
 // pausing with the stick held must not leave it stuck
 await fingers('touchStart', [[1, s.x + 40, s.y]]); await ph.waitForTimeout(200);
 await ph.keyboard.press('Escape'); await ph.waitForTimeout(300); await fingers('touchEnd', []); await ph.locator('#pResume').tap(); await log(ph, 'after pause and resume');
-await ph.evaluate(`${G}.start('versus')`); await ph.waitForTimeout(2600); await ph.screenshot({ path: `${out}/3-phone-split.png` }); await ph.close();
+await ph.evaluate(`${G}.start('bots')`); await ph.waitForTimeout(2600); await ph.screenshot({ path: `${out}/3-phone-race.png` }); await ph.close();
 
 const pc = await open({ viewport: { width: 1280, height: 720 } });
 await pc.locator('#bSolo').click(); await pc.locator('#rGo').click(); await pc.locator('#tGo').click(); await pc.waitForFunction(`${G}.mode==='race'`, null, { timeout: 60000 }); await pc.waitForTimeout(300);

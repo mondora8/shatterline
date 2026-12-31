@@ -27,5 +27,5 @@ await tap('#pQuit'); await check('back on the title', true);
 await tap('#bSettings'); await check('settings', true);
 await p.evaluate("(()=>{const e=document.getElementById('setMusic');e.value=0;e.dispatchEvent(new Event('input'))})()"); await p.waitForTimeout(1500); const mute = await p.evaluate('loud()'); if (mute > 0.0005) bad++; console.log(mute > 0.0005 ? 'FAIL' : 'ok  ', 'music volume at zero');
 await p.evaluate("(()=>{const e=document.getElementById('setMusic');e.value=0.6;e.dispatchEvent(new Event('input'))})()"); await p.evaluate(`${G}.menuSong.currentTime=${G}.menuSong.duration-1`); await p.waitForTimeout(1500); await check('loops at the end', true);
-for (const k of ['bots', 'versus']) { await p.evaluate(`${G}.start('${k}','easy','city')`); await check(`${k} race`, false); }
+for (const k of ['bots', 'practice']) { await p.evaluate(`${G}.start('${k}','easy','city')`); await check(`${k} race`, false); }
 console.log(errors.join('\n') || 'no errors'); console.log(bad ? `${bad} FAILED` : 'all good'); await b.close(); server.close(); process.exit(bad || errors.length ? 1 : 0);

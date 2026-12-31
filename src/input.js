@@ -1,7 +1,7 @@
-// Keyboard, gamepad and touch, folded into one input per player plus menu events.
+// Keyboard, gamepad and touch, folded into one input plus menu events.
 export function createInput(onMenu) {
   const keys = new Set(), latched = new Set();
-  const touch = [{}, {}];
+  const touch = {};
   let padPrev = [];
   const sticks = [];
   const releaseSticks = () => sticks.forEach(s => s.release());
@@ -21,7 +21,7 @@ export function createInput(onMenu) {
     if (nav) onMenu(nav, e.code);
   });
   addEventListener('keyup', e => keys.delete(e.code));
-  addEventListener('blur', () => { keys.clear(); latched.clear(); for (const t of touch) for (const k in t) t[k] = false; releaseSticks(); });
+  addEventListener('blur', () => { keys.clear(); latched.clear(); for (const k in touch) touch[k] = false; releaseSticks(); });
   addEventListener('pointerdown', e => { state.device = e.pointerType === 'touch' ? 'touch' : state.device; }, true);
 
   const pads = () => [...(navigator.getGamepads?.() || [])].filter(Boolean);
@@ -49,31 +49,20 @@ export function createInput(onMenu) {
   };
 
   const down = (...c) => c.some(k => keys.has(k) || latched.has(k));
-  state.read = (player, versus) => {
-    const list = pads();
-    let pad = null;
-    // one pad in versus goes to player 2, so player 1 keeps the keyboard
-    if (!versus) pad = list.map(padState).reduce((a, p) => !a ? p : {
+  state.read = () => {
+    // every gamepad plugged in rides together with the keyboard and the stick
+    const pad = pads().map(padState).reduce((a, p) => !a ? p : {
       steer: Math.abs(p.steer) > Math.abs(a.steer) ? p.steer : a.steer, jump: a.jump || p.jump, slam: a.slam || p.slam, brake: a.brake || p.brake, toss: a.toss || p.toss, use: a.use || p.use,
     }, null);
-    else if (list.length === 1) pad = player === 1 ? padState(list[0]) : null;
-    else pad = padState(list[player]);
-    let left, right, jump, slam, brake, toss, use;
-    if (!versus) {
-      left = down('KeyA', 'ArrowLeft'); right = down('KeyD', 'ArrowRight');
-      jump = down('Space', 'ArrowUp', 'KeyW'); slam = down('ShiftLeft', 'ShiftRight'); brake = down('KeyS', 'ArrowDown'); toss = down('KeyE', 'KeyF'); use = down('KeyQ');
-    } else if (player === 0) {
-      left = down('KeyA'); right = down('KeyD'); jump = down('Space', 'KeyW'); slam = down('ShiftLeft'); brake = down('KeyS'); toss = down('KeyE'); use = down('KeyQ');
-    } else {
-      left = down('ArrowLeft'); right = down('ArrowRight'); jump = down('ArrowUp'); slam = down('ShiftRight', 'Enter', 'Slash'); brake = down('ArrowDown'); toss = down('Period', 'ControlRight'); use = down('Comma');
-    }
-    const t = touch[player];
+    const left = down('KeyA', 'ArrowLeft'), right = down('KeyD', 'ArrowRight');
+    const jump = down('Space', 'ArrowUp', 'KeyW'), slam = down('ShiftLeft', 'ShiftRight'), brake = down('KeyS', 'ArrowDown'), toss = down('KeyE', 'KeyF'), use = down('KeyQ');
+    const t = touch;
     let steer = (right ? 1 : 0) - (left ? 1 : 0);
     if (Math.abs(t.stick || 0) > Math.abs(steer)) steer = t.stick;
     if (pad && Math.abs(pad.steer) > Math.abs(steer)) steer = pad.steer;
     return { steer, jump: jump || !!t.jump || !!pad?.jump, slam: slam || !!t.slam || !!pad?.slam, brake: brake || !!t.brake || !!pad?.brake, toss: toss || !!t.toss || !!pad?.toss, use: use || !!t.use || !!pad?.use };
   };
-  state.consume = () => { latched.clear(); for (const t of touch) if (t.tapJump) { t.tapJump = false; } };
+  state.consume = () => { latched.clear(); };
   state.clear = () => { keys.clear(); latched.clear(); releaseSticks(); };
   state.release = releaseSticks;
 
@@ -81,13 +70,13 @@ export function createInput(onMenu) {
   // other fingers stay free for the action buttons.
   const DEAD = 0.1, FULL = 0.85; // fractions of the thumb's travel
   function bindStick(el) {
-    const player = +el.dataset.stick, base = el.querySelector('.base'), thumb = el.querySelector('.thumb');
+    const base = el.querySelector('.base'), thumb = el.querySelector('.thumb');
     let id = null, cx = 0, cy = 0, reach = 1;
     const set = (x, y) => {
       thumb.style.transform = x || y ? `translate3d(${x * reach}px,${y * reach}px,0)` : '';
       const push = Math.min(1, Math.max(0, (Math.abs(x) - DEAD) / (FULL - DEAD)));
-      touch[player].stick = Math.sign(x) * push;
-      el.setAttribute('aria-valuenow', touch[player].stick.toFixed(2));
+      touch.stick = Math.sign(x) * push;
+      el.setAttribute('aria-valuenow', touch.stick.toFixed(2));
     };
     const move = e => {
       let x = (e.clientX - cx) / reach, y = (e.clientY - cy) / reach;
@@ -115,8 +104,8 @@ export function createInput(onMenu) {
   state.bindTouch = root => {
     root.querySelectorAll('[data-stick]').forEach(bindStick);
     for (const el of root.querySelectorAll('[data-t]')) {
-      const [p, key] = el.dataset.t.split(':');
-      const set = v => { touch[+p][key] = v; el.classList.toggle('on', v); };
+      const key = el.dataset.t.split(':')[1];
+      const set = v => { touch[key] = v; el.classList.toggle('on', v); };
       el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture?.(e.pointerId); set(true); });
       for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, () => set(false));
       el.addEventListener('contextmenu', e => e.preventDefault());

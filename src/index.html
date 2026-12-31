@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Shatterline</title>
-<meta name="claude:search" content="Shatterline is a hard 3D snowboard racing game with five mountains: a neon glacier, a moonlit pine forest, an erupting volcano, a snowbound neon city and a blizzard summit. One hit shatters you while something chases. Time trial, practice, race against bots, online versus or two-player split screen. Keyboard, gamepad or touch.">
+<meta name="claude:search" content="Shatterline is a hard 3D snowboard racing game with five mountains: a neon glacier, a moonlit pine forest, an erupting volcano, a snowbound neon city and a blizzard summit. One hit shatters you while something chases. Time trial, practice, race against bots, or online versus. Keyboard, gamepad or touch.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="preconnect" href="https://fonts.gstatic.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;0,700;1,700&display=swap" rel="stylesheet">
@@ -107,20 +107,14 @@ h1+div{white-space:nowrap}
 .stick .thumb::after{content:'';position:absolute;inset:26%;border-radius:50%;background:radial-gradient(circle at 50% 70%,rgba(160,220,255,.35),rgba(6,12,50,.45));box-shadow:inset 0 2px 5px rgba(0,0,20,.6)}
 .stick.on{cursor:grabbing}
 .stick.on .thumb{transition:none;box-shadow:0 5px 10px rgba(0,0,0,.5),0 0 18px var(--cy),inset 0 -5px 9px rgba(0,0,30,.5),inset 0 3px 5px rgba(255,255,255,.4)}
-#touch.versus .stick{--size:clamp(84px,27vh,min(112px,14vw))}
 #touch.duel .stick{--size:clamp(88px,30vh,min(132px,14vw))}
 /* without a touchscreen only the stick is shown, for the mouse */
-#touch.desk .zone.r,#touch.desk .p2z{display:none}
+#touch.desk .zone.r{display:none}
 #touch .col{display:flex;flex-direction:column;gap:10px}
-#touch .p2z{display:none}
-#touch.versus .p2z{display:flex}
 #touch.nobanana [data-t$=toss],#touch.nobanana [data-t$=use]{display:none}
 #touch [data-t$=use]{text-align:center;line-height:1.1}#touch [data-t$=use][data-item=""]{opacity:.45}
 #touch [data-t$=use] i{display:block;font-style:normal;font-size:1.7em}
 #touch [data-t$=use][data-item=nitro]{border-color:#ff9a2e;box-shadow:0 0 18px #ff9a2e}#touch [data-t$=use][data-item=freeze]{border-color:#6fe6ff;box-shadow:0 0 18px #6fe6ff}
-#touch.versus [data-t]{width:min(14vh,8vw,60px)!important;height:min(14vh,8vw,60px)!important;font-size:10px}
-#touch.versus .p1z.r{right:calc(50% + 10px)}
-#touch.versus .p2z.l{left:calc(50% + 10px)}
 /* rider select: names on the left, who they are on the right, the rider in between */
 .menu.two{display:grid;grid-template-columns:1fr 1fr}
 #riders .info{width:min(270px,30vw)}
@@ -165,8 +159,6 @@ button:disabled{opacity:.4;cursor:default}
 <div id="touch" hidden>
   <div class="zone l p1z"><div class="stick" data-stick="0" role="slider" aria-label="Steering joystick" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0"><div class="base"><div class="thumb"></div></div></div></div>
   <div class="zone r p1z"><div class="col"><div data-t="0:use">BOOST</div><div data-t="0:toss">BANANA</div></div><div class="col"><div data-t="0:brake">BRAKE</div><div data-t="0:slam">SLAM</div></div><div data-t="0:jump">JUMP</div></div>
-  <div class="zone l p2z"><div class="stick" data-stick="1" role="slider" aria-label="Steering joystick" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0"><div class="base"><div class="thumb"></div></div></div></div>
-  <div class="zone r p2z"><div class="col"><div data-t="1:use">BOOST</div><div data-t="1:toss">BANANA</div></div><div class="col"><div data-t="1:brake">BRAKE</div><div data-t="1:slam">SLAM</div></div><div data-t="1:jump">JUMP</div></div>
 </div>
 
 <section class="screen" id="title">
@@ -176,7 +168,6 @@ button:disabled{opacity:.4;cursor:default}
     <button id="bSolo">TIME TRIAL</button>
     <button id="bBots">RACE · VS 4 BOTS</button>
     <button id="bVersus">VERSUS · ONLINE</button>
-    <button id="bSplit">2 PLAYERS · ONE SCREEN</button>
     <button id="bPractice">PRACTICE · NO CHASE</button>
     <button id="bHow">CONTROLS</button>
     <button id="bSettings">SETTINGS</button>
@@ -250,7 +241,6 @@ button:disabled{opacity:.4;cursor:default}
       <b>ESC · P · START</b><span>Pause</span>
       <b>E · Ⓨ</b><span>Banana: smacks a rider beside you, flies at one ahead, or drops behind</span>
       <b>Q · D-PAD ↑</b><span>Booster: ⚡ nitro speed or ❄ freeze the avalanche. A 🛡 shield is worn by itself and survives one crash</span>
-      <b>ONE SCREEN</b><span>P1: A D, Space/W, Left Shift, S, E, Q. P2: ← → ↑ ↓, Right Shift or Enter, . to throw and , for boosters. One gamepad is P2</span>
     </div>
     <div class="keys fortouch">
       <b>STICK</b><span>Drag left or right to steer. Push further to turn harder</span>
